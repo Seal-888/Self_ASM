@@ -21,5 +21,8 @@ celery_app.conf.update(
     accept_content=["json"],
     result_serializer="json",
     timezone="UTC",
-    beat_schedule={},  # Phase 3: 대상별 정기 스캔
+    beat_schedule={
+        "reap-stale-scans": {"task": "asm.maintenance.reap_stale_scans", "schedule": 60.0},
+        # Phase 3: 대상별 정기 스캔
+    },
 )

@@ -7,7 +7,8 @@ from app.models import ScanJob
 from app.worker import progress
 from app.worker.celery_app import celery_app
 from app.worker.pipeline import run_pipeline
-from app.worker.progress import ProgressTracker, is_cancel_requested
+from app.worker.progress import CancelCheck, ProgressTracker
+from app.worker.reaper import reap_stale_scans
 
 log = logging.getLogger(__name__)
 
@@ -16,6 +17,13 @@ log = logging.getLogger(__name__)
 def ping() -> str:
     """워커 동작 확인용."""
     return "pong"
+
+
+@celery_app.task(name="asm.maintenance.reap_stale_scans")
+def reap_stale() -> list[int]:
+    """beat가 1분마다 실행. 워커가 사라진 running 잡을 failed로 정리한다."""
+    with session_scope() as db:
+        return reap_stale_scans(db, progress.get_redis())
 
 
 @celery_app.task(name="asm.scan.run", acks_late=True)
@@ -31,8 +39,10 @@ def run_scan(job_id: int) -> str:
         db.commit()
 
         tracker = ProgressTracker(redis, job_id)
+        should_cancel = CancelCheck(redis, job_id)
+        should_cancel()  # 첫 생존 신호
         try:
-            outcome = run_pipeline(db, job, get_settings(), listener=tracker, should_cancel=lambda: is_cancel_requested(redis, job_id))
+            outcome = run_pipeline(db, job, get_settings(), listener=tracker, should_cancel=should_cancel)
         except Exception as e:  # 예상치 못한 오류도 잡이 running에 영원히 남지 않게 한다
             log.exception("scan %s crashed", job_id)
             db.rollback()
