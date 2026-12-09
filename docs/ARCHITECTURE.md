@@ -170,6 +170,7 @@ class Scanner(ABC):
 스캔이 끝나면 최종값을 `scan_jobs.progress`에 보존한다.
 API는 `GET /api/v1/scans/{id}`와 WebSocket `/api/v1/ws/scans/{id}`로 이 값을 전달한다. WebSocket은 1초 간격으로 확인해서 바뀐 경우에만 보내고, 스캔이 끝나면 닫는다.
 취소는 D-023의 협조적 취소로 처리한다.
+워커가 죽어 멈춘 running 잡은 생존 키와 beat reaper가 `failed(worker_lost)`로 정리한다(D-032).
 
 ### 4.6 API 요약
 | 메서드 | 경로 | 설명 |
@@ -184,12 +185,32 @@ API는 `GET /api/v1/scans/{id}`와 WebSocket `/api/v1/ws/scans/{id}`로 이 값�
 | WS | `/api/v1/ws/scans/{id}` | 진행률 스트림 (D-019 인증) |
 | GET | `/api/v1/hosts` | 필터: ip, cidr, min_risk, only_exposed / 정렬: risk, ip, last_seen |
 | GET | `/api/v1/hosts/{id}` | 서비스 → 웹/인증서, Finding |
-| GET | `/api/v1/findings` | 필터: severity[], status[], source[], host_id, ip, rule_id, q |
+| GET | `/api/v1/findings` | 필터: severity[], status[], source[], host_id, ip, rule_id, q / 정렬: sort=severity\|last_seen\|first_seen\|ip, order=asc\|desc |
 | PATCH | `/api/v1/findings/{id}` | `{status: open|fixed|accepted, note}` |
+| GET | `/api/v1/overview` | 자산 수, 열린 포트, 심각도별 open finding, 최근 변화 5건, 위험 Top 10 |
+| GET | `/api/v1/changes` | 변화 목록 (scan_job_id, change_type[]) (D-026) |
+| GET/PUT/DELETE | `/api/v1/settings/scan` | 스캔 속도 기본값 조회/저장/초기화 + 읽기 전용 정책 (D-027) |
 
 검증 실패 코드: `invalid_format`, `host_bits_set`, `range_too_large`, `non_public_range`, `scope_not_allowed`, `scope_denied`, `scope_too_broad`.
 
-### 4.7 검증용 랩
+### 4.7 프론트엔드 (Phase 2)
+```
+frontend/
+  openapi.json            # backend/scripts/export_openapi.py 출력 (커밋, 테스트로 최신 여부 검사)
+  tools/openapi/          # openapi-typescript (TS5 격리, D-028)
+  src/api/schema.d.ts     # 생성된 타입 — 직접 수정 금지 (npm run gen:api)
+  src/api/client.ts       # openapi-fetch + 인증 미들웨어, ApiError {status, code, message, fields}
+  src/api/hooks.ts        # useScanStream(WebSocket), useScanSettings, useScopeRules
+  src/auth/               # AuthProvider 인터페이스 + TokenAuthProvider (OIDC 교체 지점, D-030)
+  src/lib/severity.ts     # 심각도 색 단일 정의 (D-031)
+  src/lib/target.ts       # 클라이언트 측 IP/CIDR 검증 (서버 규칙 미리보기)
+  src/components/ui.tsx   # 공통 UI: 로딩/빈 상태/오류(QueryView), 배지, 테이블, 모달
+  src/pages/              # Login, Overview, Targets, Scans(+상세), Assets(+상세), Findings, Settings
+  e2e/                    # Playwright: main-flow(스코프→대상→스캔→결과), screenshots
+```
+화면 스크린샷은 [docs/screenshots/](screenshots/)에 있다.
+
+### 4.8 검증용 랩
 `deploy/lab/docker-compose.lab.yml`은 의도적으로 취약한 대상 3개(172.30.0.10~12)를 띄운다.
 - 172.30.0.10: nginx. TLS 1.0~1.3 허용, 10일 뒤 만료되는 자체서명 인증서
 - 172.30.0.11: HTTP만 제공
@@ -364,7 +385,7 @@ erDiagram
 |---|---|---|
 | **0** ✅ | 뼈대: 디렉토리, compose, 인증 dependency, Scanner 인터페이스, 문서 | `docker compose up` → `/healthz` 200, `/api/v1/me` 토큰 검증, React 로그인 |
 | **1** ✅ | 스캔 엔진과 API: 모델과 마이그레이션, scope/targets/scans/hosts/findings API, 5단계 스캐너와 파서, 규칙 엔진, 감사 로그, worker 이미지에 스캐너 설치(버전 고정과 SHA256 검증) | 테스트 대상 quick 스캔 결과 저장, 스코프 밖 요청 거부, 파서는 fixture로 테스트 |
-| **2** | 대시보드: Overview, Targets, Scans(실시간 진행률), Assets, Findings, Settings. OpenAPI 타입 생성 | Playwright E2E: 스코프 → 대상 → 스캔 → 결과 |
+| **2** ✅ | 대시보드: Overview, Targets, Scans(실시간 진행률), Assets, Findings, Settings. OpenAPI 타입 생성 | Playwright E2E: 스코프 → 대상 → 스캔 → 결과 |
 | **3** | 변화 감지(diff), Changes 화면, 정기 스캔(beat), 위험 점수, CSV/PDF 내보내기, Slack 알림 | 두 번째 스캔에서 new_port, resolved가 기록됨 |
 | **4** | AWS 연동: AssumeRole(읽기 전용)로 EC2/EIP/ELB/CloudFront/APIGW/RDS/S3/SG/Route53 수집, IP와 리소스 매핑, SG 노출과 실제 스캔 결과 상관 분석, Prowler 통합 | 공인 IP가 리소스 ARN과 태그로 표시됨 |
 | **5** | 인증/인가 고도화: OIDC(Cognito 또는 Keycloak), RBAC(admin/operator/viewer), 팀별 스코프, 감사 로그 UI | 역할 × 엔드포인트 권한 매트릭스 테스트 통과 |

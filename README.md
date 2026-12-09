@@ -67,6 +67,39 @@ docker compose -f docker-compose.yml -f deploy/lab/docker-compose.lab.yml up -d 
 # 스코프 172.30.0.0/24 allow → 대상 172.30.0.8/29 → quick 또는 standard 스캔
 ```
 
+## 대시보드 (Phase 2)
+
+`docker compose up` 후 http://127.0.0.1:8080 에서 `.env`의 `ADMIN_TOKEN`으로 로그인합니다.
+
+| 화면 | 기능 |
+|---|---|
+| Overview | 자산 수, 열린 포트, 심각도별 Finding 차트(막대를 누르면 필터된 Findings로 이동), 최근 변화 5건, 위험 Top 10 |
+| Targets | IP/CIDR 등록(클라이언트 검증 + 서버 오류 코드 표시), 목록, 프로파일 선택 후 스캔 실행 |
+| Scans | 잡 목록, WebSocket 실시간 진행률(단계별), 취소, 실패 사유와 단계 오류, 스캔별 변화 |
+| Assets | 호스트 목록(IP/CIDR 필터, 정렬) → 상세(포트/서비스, 웹 엔드포인트, 인증서, 관련 Finding) |
+| Findings | 심각도/상태/소스/호스트 필터, 정렬, 상태 변경(open/fixed/accepted + 메모), 증거 JSON |
+| Settings | 스코프 allow/deny 관리, 스캔 속도 기본값(상한 적용), 읽기 전용 정책 |
+
+스크린샷: [docs/screenshots/](docs/screenshots/)
+
+![overview](docs/screenshots/02-overview.png)
+
+### API 타입 재생성
+API를 바꾸면 프론트 타입을 다시 만들어야 합니다. 백엔드 테스트가 불일치를 잡습니다.
+```bash
+cd frontend/tools/openapi && npm ci && cd ../..
+npm run gen:api     # openapi.json → src/api/schema.d.ts
+```
+
+### E2E (Playwright)
+실행 중인 스택과 랩 네트워크를 대상으로 실제 스캐너가 돕니다.
+```bash
+docker compose -f docker-compose.yml -f deploy/lab/docker-compose.lab.yml up -d --build
+cd frontend
+E2E_ADMIN_TOKEN=<.env의 ADMIN_TOKEN> npx playwright test --project flow   # 스코프 → 대상 → 스캔 → 결과
+E2E_ADMIN_TOKEN=<...> npx playwright test                                 # + docs/screenshots 갱신
+```
+
 ## 테스트
 
 ```bash
@@ -79,4 +112,4 @@ TEST_DATABASE_URL=postgresql+psycopg://asm:test@127.0.0.1:55432/asm_test pytest
 
 ## 현재 상태
 
-Phase 1(스캔 엔진과 API)까지 완료했습니다. 로드맵은 [ARCHITECTURE.md §7](docs/ARCHITECTURE.md#7-phase-로드맵)에 있습니다.
+Phase 2(대시보드)까지 완료했습니다. 로드맵은 [ARCHITECTURE.md §7](docs/ARCHITECTURE.md#7-phase-로드맵)에 있습니다.

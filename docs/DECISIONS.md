@@ -141,3 +141,68 @@
 - 한 템플릿이 매처별로 여러 결과를 낸다. 예를 들어 `weak-cipher-suites`는 `tls-1.0`과 `tls-1.1`을 따로 낸다.
   고유 키가 `위치`만이면 두 결과가 한 행으로 합쳐져 앞의 증거를 덮어쓴다(실제 스캔에서 발견).
   그래서 고유 키는 `matched-at|matcher-name`으로 하고, 제목에 `(matcher)`를 붙인다.
+
+---
+
+## Phase 2 (대시보드)
+
+### D-026. 변화(changes)는 Phase 2에서 저장 시점에 기록
+- Overview의 "최근 변화"를 채우려면 변화 데이터가 필요하다. 별도 diff 단계(Phase 3 계획)를 기다리지 않고, `Persister`가 upsert할 때 함께 기록한다.
+  - `new_host`: hosts INSERT (`RETURNING xmax = 0`)
+  - `new_port`: 처음 보는 포트, 또는 closed였다가 다시 열린 포트 (`reopened`)
+  - `closed_port`: `close_missing_services`
+  - `new_finding`: 새 fingerprint, 또는 `fixed`였다가 재발 (`regression`)
+  - `version_changed`: 서비스 제품이나 버전 변경
+- 같은 결과로 다시 스캔하면 변화가 기록되지 않는다(테스트로 고정).
+- `resolved_finding`(스캔에서 사라진 finding)은 "그 finding이 검사 범위 안이었나"를 판단해야 하므로 Phase 3로 남긴다.
+
+### D-027. 스캔 속도 기본값은 DB(app_settings)에 저장하고, 코드 상한으로 제한
+- Settings 화면에서 바꿀 수 있어야 해서 `.env`만으로는 부족하다. `app_settings` 테이블(key, JSONB)에 저장된 값이 있으면 그것을, 없으면 `.env` 값을 쓴다.
+- 어느 경로든 `HARD_LIMITS`(naabu rate ≤ 1000, concurrency ≤ 100, nuclei rate ≤ 150, concurrency ≤ 50)를 넘을 수 없다.
+  `.env`에 더 큰 값이 있어도 잘라서 쓴다. 상한을 올리려면 코드 리뷰를 거치게 한다.
+- 워커는 스캔 시작 시점에 한 번 읽는다. 실행 중인 스캔에는 영향이 없다. 변경과 초기화는 감사 로그에 남긴다.
+- 스코프 크기 제한, 사설 대역 허용, nuclei 제외 태그 같은 **안전 정책**은 계속 `.env` 전용이다(UI에서는 읽기 전용).
+
+### D-028. 프론트엔드 API 타입: openapi.json 커밋 + openapi-typescript + openapi-fetch
+- `backend/scripts/export_openapi.py`가 앱에서 스키마를 뽑아 `frontend/openapi.json`에 저장한다. `openapi-typescript`가 이것으로 `src/api/schema.d.ts`를 만든다(`npm run gen:api`).
+- 런타임 클라이언트는 `openapi-fetch`(약 6kB)다. 경로, 파라미터, 응답 타입이 스키마에서 정해진다.
+- 백엔드 테스트 `test_openapi_export.py`는 커밋된 openapi.json이 현재 API와 같은지 검사한다. API를 바꾸고 타입 재생성을 잊으면 CI에서 실패한다.
+- WebSocket 메시지(`ScanProgressMessage`)는 OpenAPI에 나오지 않는다. 그래서 components에 직접 추가해 같은 방식으로 타입을 만든다.
+- `openapi-typescript`는 TypeScript 5 컴파일러 API가 필요하고, 앱은 TS 7을 쓴다. 그래서 `frontend/tools/openapi/`에 별도 package.json으로 격리했다. 앱 빌드와 Docker 이미지에는 들어가지 않는다.
+
+### D-029. 라우터는 직접 구현 (의존성 추가 안 함)
+- 화면 7개와 상세 2개에는 History API 위의 약 60줄 라우터(`src/router.tsx`)로 충분하다. 필터 상태는 URL 쿼리에 둬서 새로고침하거나 공유해도 유지된다.
+- 중첩 라우트, 로더, 코드 분할 라우트가 필요해지면 react-router로 바꾼다.
+
+### D-030. 인증 모듈 분리 (OIDC 교체 지점)
+- `src/auth/provider.ts`의 `AuthProvider` 인터페이스는 `authorizationHeader`, `websocketHello`, `login`, `logout`, `subscribe`를 정의한다.
+  현재 구현은 `TokenAuthProvider` 하나다. 토큰은 메모리와 sessionStorage에 두며, 탭을 닫으면 사라진다.
+- API 클라이언트 미들웨어와 WebSocket 훅은 이 인터페이스만 사용한다. OIDC로 바꿀 때는 `OidcAuthProvider`를 추가하고 `authProvider` 한 줄만 바꾼다.
+- 401 응답을 받으면 자동으로 로그아웃하고 로그인 화면으로 보낸다.
+
+### D-031. 심각도 색상
+- 색은 `src/lib/severity.ts` 한 곳에서만 정의한다. 배지, 차트, 필터 칩이 모두 여기서 가져간다.
+
+  | 심각도 | 색 |
+  |---|---|
+  | Critical | `#db2777` |
+  | High | `#f0602a` |
+  | Medium | `#a16207` |
+  | Low | `#0d9488` |
+  | Info | `#7c6fc4` |
+
+- 다크 표면(#0f172a) 기준으로 팔레트 검증기를 돌려 명도 대역, 채도, 대비, 인접 색 구분을 통과시켰다.
+- 빨강과 주황 계열은 일반 시각에서도 구분이 부족했다(ΔE < 15). 그래서 Critical은 크림슨/핑크 계열로 옮겼다.
+- 색각 이상 기준 인접 구분은 경계값(ΔE 6.3)이다. 그래서 심각도는 **항상 텍스트 라벨과 함께** 표시하고, 색만으로 구분하지 않는다.
+
+### D-032. 멈춘 스캔 정리 (heartbeat + reaper), Phase 3에서 앞당김
+- 워커 컨테이너가 재시작되면 running 잡이 영원히 남는다. 재전달된 태스크는 status가 queued가 아니어서 건너뛴다.
+  E2E 중 실제로 발생했다: 그 대상에 새 스캔을 걸 수도, 대상을 삭제할 수도 없었다.
+- 실행 중 잡은 `CancelCheck`(약 1초마다 호출)가 15초마다 `asm:scan:{id}:alive`(TTL 90초)를 갱신한다.
+- beat가 1분마다 `asm.maintenance.reap_stale_scans`를 실행한다. 시작 후 2분이 지났고 생존 키가 없는 running 잡을 `failed`(`worker_lost`)로 바꾸고 감사 로그를 남긴다.
+
+### D-033. E2E는 실제 스택과 실제 스캐너로
+- Playwright E2E는 mock 없이 docker compose 스택과 랩 네트워크를 대상으로 돈다. 실제 naabu, nmap, httpx, tlsx가 quick 스캔을 수행한다.
+- 테스트는 시작할 때 API로 랩 스코프와 대상을 지우므로 반복 실행할 수 있다.
+- `@playwright/test`는 샌드박스와 CI 이미지의 브라우저 버전에 맞춰 정확한 버전(1.63.0)으로 고정했다.
+- 스크린샷 프로젝트는 E2E 다음에 돌아 `docs/screenshots/`를 갱신한다.
