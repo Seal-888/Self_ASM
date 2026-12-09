@@ -20,7 +20,11 @@ def new_job(db, target, profile="quick") -> ScanJob:
 
 
 def run(db, job, runner, **kw):
-    return run_pipeline(db, job, get_settings(), runner=runner, now=lambda: SCAN_TIME, **kw)
+    """파이프라인 실행 후 워커 태스크처럼 최종 상태를 저장한다 (다음 스캔의 diff 기준이 되도록)."""
+    outcome = run_pipeline(db, job, get_settings(), runner=runner, now=lambda: SCAN_TIME, **kw)
+    job.status = outcome.status
+    db.commit()
+    return outcome
 
 
 def count(db, model) -> int:
@@ -61,7 +65,7 @@ def test_quick_scan_end_to_end(db, lab):
         ("172.30.0.11", 8080, "http-only", "low"),
     }
     risk = dict(db.execute(select(Host.ip, Host.risk_score)).all())
-    assert {str(k): v for k, v in risk.items()} == {"172.30.0.10": 14, "172.30.0.11": 3, "172.30.0.12": 40}
+    assert {str(k): v for k, v in risk.items()} == {"172.30.0.10": 33, "172.30.0.11": 10, "172.30.0.12": 71}
     snap = db.scalar(select(ScanSnapshot.summary))
     assert snap["hosts_with_open_ports"] == 3 and len(snap["open_ports"]) == 4
 

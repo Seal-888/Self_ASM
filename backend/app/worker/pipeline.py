@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.scope import ScopeRule, TargetValidationError, expand, ip_allowed, validate_target
-from app.models import ScanJob, ScopeRuleModel
+from app.models import Finding, ScanJob, ScopeRuleModel
 from app.rules.engine import RuleSet, evaluate, load_rules
 from app.scanners.base import CancelCheck, ScanContext, Scanner, StageResult, ToolCancelled, ToolRunner
 from app.scanners.httpx import HttpxScanner
@@ -24,6 +25,7 @@ from app.scanners.ports import ports_for_profile
 from app.scanners.tlsx import TlsxScanner
 from app.services.audit import SYSTEM_WORKER, audit
 from app.services.scan_settings import apply_rates
+from app.worker.diff import ChangeSpec, record_changes
 from app.worker.persist import Persister
 
 log = logging.getLogger(__name__)
@@ -46,6 +48,7 @@ class PipelineOutcome:
     status: str  # succeeded | partial | failed | cancelled
     error: str | None = None
     stats: dict = field(default_factory=dict)
+    changes: list[ChangeSpec] = field(default_factory=list)
 
 
 def load_scope_rules(db: Session) -> list[ScopeRule]:
@@ -156,13 +159,19 @@ def run_pipeline(
     # ── 정리: 닫힌 포트, 위험 점수, 스냅샷 ──
     listener.stage("persist", "running")
     closed = persister.close_missing_services(ctx)
-    persister.update_risk_scores(persister.touched_host_ids)
-    persister.snapshot(ctx)
+    stages_ok = [name for name in ctx.results if name not in errors]
+    snapshot = persister.snapshot(ctx, stages_ok, list(errors))
+    changes = record_changes(db, job, snapshot)  # 이전 성공 스캔과 diff (자동 해결 포함)
+    # 포트가 닫혔거나 finding이 자동 해결된 호스트는 이번 스캔 결과에 없을 수 있으므로 함께 재계산
+    resolved = [c.ref_id for c in changes if c.change_type == "resolved_finding"]
+    resolved_hosts = set(db.scalars(select(Finding.host_id).where(Finding.id.in_(resolved)))) if resolved else set()
+    rescore = set(persister.touched_host_ids) | persister.closed_host_ids | resolved_hosts
+    persister.update_risk_scores(sorted(rescore))
     db.commit()
     listener.stage("persist", "done", closed_ports=closed)
 
-    stats = _stats(ctx, errors) | {"closed_ports": closed}
-    return PipelineOutcome("partial" if errors else "succeeded", stats=stats)
+    stats = _stats(ctx, errors) | {"closed_ports": closed, "changes": dict(Counter(c.change_type for c in changes))}
+    return PipelineOutcome("partial" if errors else "succeeded", stats=stats, changes=changes)
 
 
 def _stage_counts(r: StageResult) -> dict[str, int]:

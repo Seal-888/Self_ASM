@@ -47,6 +47,32 @@ class Settings(BaseSettings):
     timeout_tlsx_s: int = Field(default=1800, ge=10)
     timeout_nuclei_s: int = Field(default=3600, ge=10)
 
+    # 정기 스캔 cron을 해석할 시간대 (IANA 이름)
+    schedule_timezone: str = "UTC"
+
+    # 알림 (선택): 새 Critical/High finding이 생기면 Slack Incoming Webhook으로 보낸다. 비워 두면 끔.
+    slack_webhook_url: SecretStr | None = None
+    notify_min_severity: Literal["critical", "high", "medium"] = "high"
+    # 알림·리포트에 넣을 대시보드 주소 (예: https://asm.example.com). 비워 두면 링크를 넣지 않는다.
+    public_base_url: str | None = None
+
+    @field_validator("schedule_timezone")
+    @classmethod
+    def _tz(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo
+
+        ZoneInfo(v)  # 잘못된 이름이면 기동 시점에 실패
+        return v
+
+    @field_validator("slack_webhook_url")
+    @classmethod
+    def _slack(cls, v: SecretStr | None) -> SecretStr | None:
+        if v is None or not v.get_secret_value():
+            return None
+        if not v.get_secret_value().startswith("https://hooks.slack.com/"):
+            raise ValueError("SLACK_WEBHOOK_URL must start with https://hooks.slack.com/")
+        return v
+
     @field_validator("admin_token")
     @classmethod
     def _token_strength(cls, v: SecretStr) -> SecretStr:

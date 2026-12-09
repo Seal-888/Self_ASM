@@ -1,7 +1,8 @@
 import ipaddress
-from typing import Literal
+from dataclasses import dataclass
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import Select, case, cast, func, select
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import selectinload
@@ -12,7 +13,7 @@ from app.core.security import CurrentPrincipal
 from app.models import Finding, Host, Service
 from app.models._types import SEVERITY_RANK
 from app.services.audit import audit
-from app.worker.persist import Persister
+from app.worker.persist import update_risk_scores
 
 router = APIRouter(tags=["assets"])
 
@@ -53,31 +54,52 @@ def _summary(row) -> dict:
     }  # fmt: skip
 
 
-@router.get("/hosts", response_model=Page[HostSummary])
-def list_hosts(
-    db: DB,
+@dataclass
+class HostFilter:
+    ip: str | None
+    cidr: str | None
+    min_risk: int
+    only_exposed: bool
+    sort: str
+
+
+def host_filter(
     ip: str | None = None,
     cidr: str | None = Query(None, description="이 대역에 속한 호스트만"),
     min_risk: int = Query(0, ge=0, le=100),
     only_exposed: bool = Query(False, description="열린 포트가 있는 호스트만"),
     sort: Literal["risk", "ip", "last_seen"] = "risk",
+) -> HostFilter:
+    return HostFilter(ip, cidr, min_risk, only_exposed, sort)
+
+
+def hosts_select(f: HostFilter) -> Select:
+    """목록 API와 CSV 내보내기가 같은 필터·정렬을 쓴다."""
+    q = _host_summary_query().where(Host.risk_score >= f.min_risk)
+    if (addr := _ip_param(f.ip)) is not None:
+        q = q.where(Host.ip == cast(str(addr), INET))
+    if f.cidr:
+        try:
+            net = ipaddress.ip_network(f.cidr.strip(), strict=False)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "invalid_cidr", "message": f.cidr}) from e
+        q = q.where(Host.ip.op("<<=")(cast(str(net), INET)))
+    if f.only_exposed:
+        q = q.where(Host.services.any(Service.state == "open"))
+    order = {"risk": (Host.risk_score.desc(), Host.ip), "ip": (Host.ip,), "last_seen": (Host.last_seen.desc(),)}[f.sort]
+    return q.order_by(*order)
+
+
+@router.get("/hosts", response_model=Page[HostSummary])
+def list_hosts(
+    db: DB,
+    f: Annotated[HostFilter, Depends(host_filter)],
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> dict:
-    q = _host_summary_query().where(Host.risk_score >= min_risk)
-    if (addr := _ip_param(ip)) is not None:
-        q = q.where(Host.ip == cast(str(addr), INET))
-    if cidr:
-        try:
-            net = ipaddress.ip_network(cidr.strip(), strict=False)
-        except ValueError as e:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "invalid_cidr", "message": cidr}) from e
-        q = q.where(Host.ip.op("<<=")(cast(str(net), INET)))
-    if only_exposed:
-        q = q.where(Host.services.any(Service.state == "open"))
-    total = db.scalar(select(func.count()).select_from(q.with_only_columns(Host.id).subquery()))
-    order = {"risk": (Host.risk_score.desc(), Host.ip), "ip": (Host.ip,), "last_seen": (Host.last_seen.desc(),)}[sort]
-    rows = db.execute(q.order_by(*order).limit(limit).offset(offset)).all()
+    q = hosts_select(f)
+    total = db.scalar(select(func.count()).select_from(q.order_by(None).with_only_columns(Host.id).subquery()))
+    rows = db.execute(q.limit(limit).offset(offset)).all()
     return {"items": [_summary(r) for r in rows], "total": total, "limit": limit, "offset": offset}
 
 
@@ -108,9 +130,20 @@ def _finding_out(f: Finding, ip: str) -> FindingOut:
     return FindingOut.model_validate({**{c.name: getattr(f, c.name) for c in Finding.__table__.columns}, "ip": ip})
 
 
-@router.get("/findings", response_model=Page[FindingOut])
-def list_findings(
-    db: DB,
+@dataclass
+class FindingFilter:
+    severity: list[str]
+    status: list[str]
+    source: list[str]
+    host_id: int | None
+    ip: str | None
+    rule_id: str | None
+    q: str | None
+    sort: str
+    order: str
+
+
+def finding_filter(
     severity: list[str] = Query(default=[], description="복수 지정 가능: ?severity=critical&severity=high"),
     status_: list[str] = Query(default=[], alias="status"),
     source: list[str] = Query(default=[]),
@@ -120,30 +153,41 @@ def list_findings(
     q: str | None = Query(None, max_length=200, description="제목 검색 (부분 일치)"),
     sort: Literal["severity", "last_seen", "first_seen", "ip"] = "severity",
     order: Literal["asc", "desc"] = "desc",
+) -> FindingFilter:
+    return FindingFilter(severity, status_, source, host_id, ip, rule_id, q, sort, order)
+
+
+def findings_select(f: FindingFilter) -> Select:
+    stmt = select(Finding, Host.ip).join(Host)
+    if f.severity:
+        stmt = stmt.where(Finding.severity.in_(f.severity))
+    if f.status:
+        stmt = stmt.where(Finding.status.in_(f.status))
+    if f.source:
+        stmt = stmt.where(Finding.source.in_(f.source))
+    if f.host_id is not None:
+        stmt = stmt.where(Finding.host_id == f.host_id)
+    if (addr := _ip_param(f.ip)) is not None:
+        stmt = stmt.where(Host.ip == cast(str(addr), INET))
+    if f.rule_id:
+        stmt = stmt.where(Finding.rule_id == f.rule_id)
+    if f.q:
+        stmt = stmt.where(Finding.title.ilike(f"%{f.q.replace('%', r'\%').replace('_', r'\_')}%", escape="\\"))
+    key = {"severity": _SEV_RANK, "last_seen": Finding.last_seen, "first_seen": Finding.first_seen, "ip": Host.ip}[f.sort]
+    primary = key.desc() if f.order == "desc" else key.asc()
+    return stmt.order_by(primary, _SEV_RANK.desc(), Finding.last_seen.desc(), Finding.id.desc())
+
+
+@router.get("/findings", response_model=Page[FindingOut])
+def list_findings(
+    db: DB,
+    f: Annotated[FindingFilter, Depends(finding_filter)],
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> dict:
-    stmt = select(Finding, Host.ip).join(Host)
-    if severity:
-        stmt = stmt.where(Finding.severity.in_(severity))
-    if status_:
-        stmt = stmt.where(Finding.status.in_(status_))
-    if source:
-        stmt = stmt.where(Finding.source.in_(source))
-    if host_id is not None:
-        stmt = stmt.where(Finding.host_id == host_id)
-    if (addr := _ip_param(ip)) is not None:
-        stmt = stmt.where(Host.ip == cast(str(addr), INET))
-    if rule_id:
-        stmt = stmt.where(Finding.rule_id == rule_id)
-    if q:
-        stmt = stmt.where(Finding.title.ilike(f"%{q.replace('%', r'\%').replace('_', r'\_')}%", escape="\\"))
-    total = db.scalar(select(func.count()).select_from(stmt.with_only_columns(Finding.id).subquery()))
-    key = {"severity": _SEV_RANK, "last_seen": Finding.last_seen, "first_seen": Finding.first_seen, "ip": Host.ip}[sort]
-    primary = key.desc() if order == "desc" else key.asc()
-    rows = db.execute(
-        stmt.order_by(primary, _SEV_RANK.desc(), Finding.last_seen.desc(), Finding.id.desc()).limit(limit).offset(offset)
-    ).all()
+    stmt = findings_select(f)
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).with_only_columns(Finding.id).subquery()))
+    rows = db.execute(stmt.limit(limit).offset(offset)).all()
     return {"items": [_finding_out(f, str(hip)) for f, hip in rows], "total": total, "limit": limit, "offset": offset}
 
 
@@ -158,7 +202,7 @@ def update_finding(finding_id: int, body: FindingPatch, db: DB, principal: Curre
     audit(db, actor=principal.subject, action="finding.status", object_type="finding", object_id=finding.id,
           detail={"from": before, "to": body.status, "note": body.note}, client_ip=ip)  # fmt: skip
     db.flush()
-    Persister(db, 0, finding.last_seen).update_risk_scores([finding.host_id])  # 위험 점수는 open finding 기준
+    update_risk_scores(db, [finding.host_id])  # 위험 점수는 open finding 기준
     db.commit()
     host_ip = db.scalar(select(Host.ip).where(Host.id == finding.host_id))
     return _finding_out(finding, str(host_ip))

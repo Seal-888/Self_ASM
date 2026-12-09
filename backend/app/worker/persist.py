@@ -7,15 +7,14 @@ from collections import Counter
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import case, func, literal_column, select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Certificate, Change, Finding, Host, ScanSnapshot, Service, WebEndpoint
+from app.core import risk
+from app.models import Certificate, Finding, Host, ScanSnapshot, Service, WebEndpoint
 from app.models._types import SEVERITY_RANK
 from app.scanners.base import IPAddress, ScanContext, StageResult
-
-SEVERITY_WEIGHT = {"critical": 40, "high": 20, "medium": 8, "low": 3, "info": 0}
 
 
 def finding_fingerprint(ip: IPAddress, port: int | None, source: str, rule_id: str, dedupe_key: str) -> str:
@@ -30,15 +29,9 @@ class Persister:
         self.now = now
         self._host_ids: dict[IPAddress, int] = {}
         self._service_ids: dict[tuple[IPAddress, int, str], int] = {}
-        # 이번 스캔 전에 알려져 있던 서비스 상태: host_id -> {(port, proto): (state, product, version)}
-        self._known_services: dict[int, dict[tuple[int, str], tuple[str, str | None, str | None]]] = {}
-        self._seen_versions: set[tuple[IPAddress, int, str]] = set()
-        self.changes = 0
-
-    def _change(self, change_type: str, ref_table: str, ref_id: int, **detail: Any) -> None:
-        self.db.add(Change(scan_job_id=self.job_id, change_type=change_type, ref_table=ref_table, ref_id=ref_id,
-                           detail={k: v for k, v in detail.items() if v is not None}))  # fmt: skip
-        self.changes += 1
+        # 이번 스캔에서 저장한 finding: fingerprint -> 스냅샷용 요약 (diff 입력)
+        self.findings: dict[str, dict[str, Any]] = {}
+        self.closed_host_ids: set[int] = set()
 
     # ── 기본 upsert ──
     def host_id(self, ip: IPAddress) -> int:
@@ -47,18 +40,9 @@ class Persister:
                 insert(Host)
                 .values(ip=str(ip), first_seen=self.now, last_seen=self.now, last_scan_job_id=self.job_id)
                 .on_conflict_do_update(index_elements=[Host.ip], set_={"last_seen": self.now, "last_scan_job_id": self.job_id})
-                .returning(Host.id, literal_column("(xmax = 0)"))  # xmax=0 → 새로 INSERT된 행
+                .returning(Host.id)
             )
-            hid, inserted = self.db.execute(stmt).one()
-            self._host_ids[ip] = hid
-            self._known_services[hid] = {
-                (port, proto): (state, product, version)
-                for port, proto, state, product, version in self.db.execute(
-                    select(Service.port, Service.protocol, Service.state, Service.product, Service.version).where(Service.host_id == hid)
-                )
-            }
-            if inserted:
-                self._change("new_host", "hosts", hid, ip=str(ip))
+            self._host_ids[ip] = self.db.execute(stmt).scalar_one()
         return self._host_ids[ip]
 
     def service_id(self, ip: IPAddress, port: int, protocol: str = "tcp", **fields: Any) -> int:
@@ -76,20 +60,8 @@ class Persister:
             .on_conflict_do_update(constraint="uq_services_host_port_proto", set_=update_set)
             .returning(Service.id)
         )
-        first_touch = key not in self._service_ids
-        hid = values["host_id"]
-        sid = self.db.execute(stmt).scalar_one()
-        self._service_ids[key] = sid
-        prev = self._known_services[hid].get((port, protocol))
-        if first_touch and (prev is None or prev[0] != "open"):
-            self._change("new_port", "services", sid, ip=str(ip), port=port, protocol=protocol, reopened=prev is not None or None)
-        product, version = fields.get("product"), fields.get("version")
-        if prev and key not in self._seen_versions and (product or version):
-            self._seen_versions.add(key)
-            if prev[2] and version and (prev[1], prev[2]) != (product or prev[1], version):
-                self._change("version_changed", "services", sid, ip=str(ip), port=port,
-                             before=" ".join(filter(None, prev[1:])), after=" ".join(filter(None, (product, version))))  # fmt: skip
-        return sid
+        self._service_ids[key] = self.db.execute(stmt).scalar_one()
+        return self._service_ids[key]
 
     # ── 단계별 저장 ──
     def save_stage(self, result: StageResult) -> None:
@@ -127,7 +99,6 @@ class Persister:
         fields = {"severity": f.severity, "title": f.title, "evidence": f.evidence, "service_id": sid,
                   "last_seen": self.now, "last_scan_job_id": self.job_id}  # fmt: skip
         fp = finding_fingerprint(f.ip, f.port, f.source, f.rule_id, f.dedupe_key)
-        prev_status = self.db.scalar(select(Finding.status).where(Finding.fingerprint == fp))
         stmt = insert(Finding).values(
             host_id=host_id, port=f.port, source=f.source, rule_id=f.rule_id, status="open",
             fingerprint=fp, first_seen=self.now, **fields,
@@ -136,9 +107,8 @@ class Persister:
         reopen = case((Finding.status == "fixed", "open"), else_=Finding.status)
         fid = self.db.execute(stmt.on_conflict_do_update(index_elements=[Finding.fingerprint],
                                                          set_={**fields, "status": reopen}).returning(Finding.id)).scalar_one()  # fmt: skip
-        if prev_status is None or prev_status == "fixed":
-            self._change("new_finding", "findings", fid, ip=str(f.ip), port=f.port, title=f.title, severity=f.severity,
-                         regression=prev_status == "fixed" or None)  # fmt: skip
+        self.findings[fp] = {"id": fid, "ip": str(f.ip), "port": f.port, "source": f.source, "rule_id": f.rule_id,
+                             "title": f.title, "severity": f.severity}  # fmt: skip
 
     # ── 마무리 ──
     def close_missing_services(self, ctx: ScanContext) -> int:
@@ -146,44 +116,47 @@ class Persister:
         found = {(op.ip, op.port) for op in ctx.all("open_ports")}
         scanned_hosts = [str(ip) for ip in ctx.targets]
         q = (
-            select(Service.id, Host.ip, Service.port)
+            select(Service.id, Host.ip, Service.port, Service.host_id)
             .join(Host)
             .where(Host.ip.in_(scanned_hosts), Service.state == "open", Service.protocol == "tcp")
         )
         if ctx.ports is not None:
             q = q.where(Service.port.in_(ctx.ports))
-        closed = []
-        for sid, ip, port in self.db.execute(q).all():
-            if (_ip(ip), port) not in found:
-                closed.append(sid)
-                self._change("closed_port", "services", sid, ip=str(ip), port=port)
+        rows = [r for r in self.db.execute(q).all() if (_ip(r.ip), r.port) not in found]
+        closed = [r.id for r in rows]
+        self.closed_host_ids = {r.host_id for r in rows}  # 이번 스캔에서 안 보인 호스트도 점수 재계산 대상
         if closed:
             self.db.execute(update(Service).where(Service.id.in_(closed)).values(state="closed"))
         return len(closed)
 
     def update_risk_scores(self, host_ids: list[int]) -> None:
-        if not host_ids:
-            return
-        weight = case(*((Finding.severity == s, w) for s, w in SEVERITY_WEIGHT.items()), else_=0)
-        scores = dict(
-            self.db.execute(
-                select(Finding.host_id, func.sum(weight))
-                .where(Finding.host_id.in_(host_ids), Finding.status == "open")
-                .group_by(Finding.host_id)
-            ).all()
-        )
-        for hid in host_ids:
-            self.db.execute(update(Host).where(Host.id == hid).values(risk_score=min(100, int(scores.get(hid) or 0))))
+        update_risk_scores(self.db, host_ids)
 
-    def snapshot(self, ctx: ScanContext) -> dict[str, Any]:
-        ports = sorted({(str(op.ip), op.port) for op in ctx.all("open_ports")})
-        findings = [f for r in ctx.results.values() for f in r.findings]
+    def snapshot(self, ctx: ScanContext, stages_ok: list[str], stage_errors: list[str]) -> dict[str, Any]:
+        """스캔 결과 요약. 다음 스캔의 diff 기준이 된다 (app/worker/diff.py, 형식 version 2)."""
+        ports = sorted({(str(op.ip), op.port) for op in ctx.all("open_ports")}, key=lambda x: (_ip(x[0]), x[1]))
+        exposed = {ip for ip, _ in ports}
+        svc_info = {(str(s.ip), s.port): s for s in ctx.all("services")}
+        services = {}
+        for ip, port in ports:
+            s = svc_info.get((ip, port))
+            services[f"{ip}:{port}"] = {
+                "id": self._service_ids.get((_ip(ip), port, "tcp")),
+                "service": s.service if s else None, "product": s.product if s else None, "version": s.version if s else None,
+            }  # fmt: skip
         summary = {
+            "version": 2,
             "targets": len(ctx.targets),
+            "profile": ctx.profile,
+            "ports_scanned": "all" if ctx.ports is None else sorted(ctx.ports),
+            "stages_ok": sorted(stages_ok),
+            "stage_errors": sorted(stage_errors),
+            "hosts": {str(ip): hid for ip, hid in self._host_ids.items() if str(ip) in exposed},
             "hosts_with_open_ports": len({ip for ip, _ in ports}),
             "open_ports": [f"{ip}:{p}" for ip, p in ports],
-            "findings": sorted({f"{f.ip}|{f.port or ''}|{f.source}|{f.rule_id}" for f in findings}),
-            "findings_by_severity": dict(Counter(f.severity for f in findings)),
+            "services": services,
+            "findings": self.findings,
+            "findings_by_severity": dict(Counter(f["severity"] for f in self.findings.values())),
             "web_endpoints": len(ctx.all("web_endpoints")),
             "certificates": len(ctx.all("certificates")),
         }
@@ -197,6 +170,24 @@ class Persister:
     @property
     def touched_host_ids(self) -> list[int]:
         return list(self._host_ids.values())
+
+
+def update_risk_scores(db: Session, host_ids: list[int] | None = None) -> None:
+    """위험 점수 재계산 (app/core/risk.py). host_ids가 None이면 전체."""
+    hq = select(Host.id)
+    if host_ids is not None:
+        if not host_ids:
+            return
+        hq = hq.where(Host.id.in_(host_ids))
+    ids = list(db.scalars(hq))
+    sevs: dict[int, list[str]] = {i: [] for i in ids}
+    for hid, sev in db.execute(select(Finding.host_id, Finding.severity).where(Finding.host_id.in_(ids), Finding.status == "open")):
+        sevs[hid].append(sev)
+    ports: dict[int, list[int]] = {i: [] for i in ids}
+    for hid, port in db.execute(select(Service.host_id, Service.port).where(Service.host_id.in_(ids), Service.state == "open")):
+        ports[hid].append(port)
+    for hid in ids:
+        db.execute(update(Host).where(Host.id == hid).values(risk_score=risk.host_score(sevs[hid], ports[hid])))
 
 
 def _ip(v: Any) -> IPAddress:

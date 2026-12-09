@@ -68,10 +68,28 @@ class TargetOut(_ORM):
     tags: list[str]
     created_by: str | None
     created_at: datetime
+    schedule_enabled: bool = False
+    schedule_cron: str | None = None
+    schedule_profile: str = "standard"
+    next_run_at: datetime | None = None
+    last_scheduled_at: datetime | None = None
+    last_schedule_error: str | None = None
 
     @field_serializer("value")
     def _value(self, v: Any) -> str:
         return str(v)
+
+
+class ScheduleIn(BaseModel):
+    enabled: bool
+    cron: str | None = Field(default=None, max_length=100, examples=["0 3 * * *"])
+    profile: Profile = "standard"
+
+
+class SchedulePreview(BaseModel):
+    cron: str
+    timezone: str
+    next_runs: list[datetime]
 
 
 # ── scans ──

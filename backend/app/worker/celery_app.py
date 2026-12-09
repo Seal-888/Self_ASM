@@ -23,6 +23,6 @@ celery_app.conf.update(
     timezone="UTC",
     beat_schedule={
         "reap-stale-scans": {"task": "asm.maintenance.reap_stale_scans", "schedule": 60.0},
-        # Phase 3: 대상별 정기 스캔
+        "scheduled-scans": {"task": "asm.scheduler.tick", "schedule": 60.0},
     },
 )

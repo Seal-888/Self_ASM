@@ -5,7 +5,7 @@ from collections import Counter
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.models import AuditLog, Change, Finding
+from app.models import AuditLog, Change, Finding, Host
 from app.services.scan_settings import HARD_LIMITS
 from tests.fake_tools import FX, FakeRunner
 from tests.test_api_scans_assets import run_worker, start_scan
@@ -19,11 +19,12 @@ def change_types(db, job_id=None) -> Counter:
     return Counter(db.scalars(q))
 
 
-# ── 변화 감지 ──
-def test_first_scan_records_new_hosts_ports_findings(db, lab):
+# ── 변화 감지 (이전 성공 스캔과 스냅샷 diff) ──
+def test_first_scan_records_baseline(db, lab):
     job = new_job(db, lab)
     run(db, job, FakeRunner())
     assert change_types(db, job.id) == {"new_host": 3, "new_port": 4, "new_finding": 5}
+    assert all(d.get("baseline") is True for d in db.scalars(select(Change.detail)))
     crit = Change.detail["severity"].astext == "critical"
     detail = db.scalars(select(Change.detail).where(Change.change_type == "new_finding", crit)).one()
     assert detail["ip"] == "172.30.0.12" and detail["port"] == 6379
@@ -36,21 +37,38 @@ def test_identical_rescan_records_nothing(db, lab):
     assert change_types(db, job2.id) == {}
 
 
-def test_closed_then_reopened_port_and_regression(db, lab):
+def test_closed_port_resolves_its_finding_and_reopen_regresses(db, lab):
     run(db, new_job(db, lab), FakeRunner())
     naabu = "\n".join(line for line in (FX / "naabu.jsonl").read_text().splitlines() if '"port":6379' not in line)
     job2 = new_job(db, lab)
     run(db, job2, FakeRunner(naabu_override=naabu))
-    assert change_types(db, job2.id) == {"closed_port": 1}
-
+    assert change_types(db, job2.id) == {"closed_port": 1, "resolved_finding": 1}
     f = db.scalars(select(Finding).where(Finding.rule_id == "exposed-database")).one()
-    f.status = "fixed"
-    db.commit()
+    assert f.status == "fixed" and f"#{job2.id}" in f.status_note
+    resolved = db.scalars(select(Change.detail).where(Change.change_type == "resolved_finding")).one()
+    assert resolved["reason"] == "port_closed"
+    # 마지막 포트가 닫힌 호스트는 이번 스캔 결과에 없지만 점수는 다시 계산돼야 한다 (critical+6379 → 0)
+    host = db.get(Host, f.host_id)
+    db.refresh(host)
+    assert host.risk_score == 0
+
     job3 = new_job(db, lab)
     run(db, job3, FakeRunner())
-    assert change_types(db, job3.id) == {"new_port": 1, "new_finding": 1}
-    details = {c.change_type: c.detail for c in db.scalars(select(Change).where(Change.scan_job_id == job3.id))}
-    assert details["new_port"]["reopened"] is True and details["new_finding"]["regression"] is True
+    assert change_types(db, job3.id) == {"new_host": 1, "new_port": 1, "new_finding": 1}  # 노출 호스트로 다시 등장
+    db.refresh(f)
+    assert f.status == "open"  # 다시 발견되면 재오픈
+    db.refresh(host)
+    assert host.risk_score == 71
+
+
+def test_failed_or_cancelled_scan_is_not_a_baseline(db, lab):
+    run(db, new_job(db, lab), FakeRunner())
+    j2 = new_job(db, lab)
+    run(db, j2, FakeRunner(), should_cancel=lambda: True)
+    assert j2.status == "cancelled"
+    j3 = new_job(db, lab)
+    run(db, j3, FakeRunner())
+    assert change_types(db, j3.id) == {}  # 비교 기준은 취소된 j2가 아니라 성공한 첫 스캔
 
 
 # ── Overview / changes API ──

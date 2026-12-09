@@ -21,6 +21,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/export/findings.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Findings */
+        get: operations["export_findings_api_v1_export_findings_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/export/hosts.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Hosts */
+        get: operations["export_hosts_api_v1_export_hosts_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/findings": {
         parameters: {
             query?: never;
@@ -178,6 +212,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scans/{scan_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report Status */
+        get: operations["report_status_api_v1_scans__scan_id__report_get"];
+        put?: never;
+        /** Regenerate Report */
+        post: operations["regenerate_report_api_v1_scans__scan_id__report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scans/{scan_id}/report.html": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report Html */
+        get: operations["report_html_api_v1_scans__scan_id__report_html_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scans/{scan_id}/report.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report Pdf */
+        get: operations["report_pdf_api_v1_scans__scan_id__report_pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedule/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Schedule
+         * @description cron 식 검증 + 다음 실행 시각 미리보기 (UI 입력 도움).
+         */
+        get: operations["preview_schedule_api_v1_schedule_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scope": {
         parameters: {
             query?: never;
@@ -269,6 +375,26 @@ export interface paths {
         post?: never;
         /** Delete Target */
         delete: operations["delete_target_api_v1_targets__target_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/targets/{target_id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Schedule
+         * @description cron은 SCHEDULE_TIMEZONE 기준. 1시간보다 잦은 식은 거부(schedule_too_frequent).
+         */
+        put: operations["set_schedule_api_v1_targets__target_id__schedule_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -374,6 +500,10 @@ export interface components {
             ref_table: string;
             /** Scan Job Id */
             scan_job_id: number;
+            /** Target Id */
+            target_id?: number | null;
+            /** Target Value */
+            target_value?: string | null;
         };
         /** FindingOut */
         FindingOut: {
@@ -583,6 +713,20 @@ export interface components {
             /** Min */
             min: number;
         };
+        /** ReportStatus */
+        ReportStatus: {
+            /** Error */
+            error?: string | null;
+            /** Generated At */
+            generated_at?: string | null;
+            /** Size */
+            size?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "none" | "pending" | "ready" | "failed";
+        };
         /** ScanIn */
         ScanIn: {
             /**
@@ -713,6 +857,31 @@ export interface components {
             /** Updated By */
             updated_by?: string | null;
         };
+        /** ScheduleIn */
+        ScheduleIn: {
+            /**
+             * Cron
+             * @example 0 3 * * *
+             */
+            cron?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Profile
+             * @default standard
+             * @enum {string}
+             */
+            profile: "quick" | "standard" | "deep";
+        };
+        /** SchedulePreview */
+        SchedulePreview: {
+            /** Cron */
+            cron: string;
+            /** Next Runs */
+            next_runs: string[];
+            /** Timezone */
+            timezone: string;
+        };
         /** ScopeRuleIn */
         ScopeRuleIn: {
             /**
@@ -829,6 +998,24 @@ export interface components {
             id: number;
             /** Label */
             label: string | null;
+            /** Last Schedule Error */
+            last_schedule_error?: string | null;
+            /** Last Scheduled At */
+            last_scheduled_at?: string | null;
+            /** Next Run At */
+            next_run_at?: string | null;
+            /** Schedule Cron */
+            schedule_cron?: string | null;
+            /**
+             * Schedule Enabled
+             * @default false
+             */
+            schedule_enabled: boolean;
+            /**
+             * Schedule Profile
+             * @default standard
+             */
+            schedule_profile: string;
             /** Tags */
             tags: string[];
             /** Value */
@@ -887,7 +1074,14 @@ export interface operations {
         parameters: {
             query?: {
                 scan_job_id?: number | null;
+                target_id?: number | null;
                 change_type?: string[];
+                ip?: string | null;
+                /** @description new_finding / resolved_finding의 심각도 */
+                severity?: string[];
+                /** @description 첫 스캔(기준선) 변화 포함 */
+                include_baseline?: boolean;
+                since?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -917,7 +1111,7 @@ export interface operations {
             };
         };
     };
-    list_findings_api_v1_findings_get: {
+    export_findings_api_v1_export_findings_csv_get: {
         parameters: {
             query?: {
                 /** @description 복수 지정 가능: ?severity=critical&severity=high */
@@ -931,8 +1125,86 @@ export interface operations {
                 q?: string | null;
                 sort?: "severity" | "last_seen" | "first_seen" | "ip";
                 order?: "asc" | "desc";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_hosts_api_v1_export_hosts_csv_get: {
+        parameters: {
+            query?: {
+                ip?: string | null;
+                /** @description 이 대역에 속한 호스트만 */
+                cidr?: string | null;
+                min_risk?: number;
+                /** @description 열린 포트가 있는 호스트만 */
+                only_exposed?: boolean;
+                sort?: "risk" | "ip" | "last_seen";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_findings_api_v1_findings_get: {
+        parameters: {
+            query?: {
                 limit?: number;
                 offset?: number;
+                /** @description 복수 지정 가능: ?severity=critical&severity=high */
+                severity?: string[];
+                status?: string[];
+                source?: string[];
+                host_id?: number | null;
+                ip?: string | null;
+                rule_id?: string | null;
+                /** @description 제목 검색 (부분 일치) */
+                q?: string | null;
+                sort?: "severity" | "last_seen" | "first_seen" | "ip";
+                order?: "asc" | "desc";
             };
             header?: never;
             path?: never;
@@ -998,6 +1270,8 @@ export interface operations {
     list_hosts_api_v1_hosts_get: {
         parameters: {
             query?: {
+                limit?: number;
+                offset?: number;
                 ip?: string | null;
                 /** @description 이 대역에 속한 호스트만 */
                 cidr?: string | null;
@@ -1005,8 +1279,6 @@ export interface operations {
                 /** @description 열린 포트가 있는 호스트만 */
                 only_exposed?: boolean;
                 sort?: "risk" | "ip" | "last_seen";
-                limit?: number;
-                offset?: number;
             };
             header?: never;
             path?: never;
@@ -1223,6 +1495,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_status_api_v1_scans__scan_id__report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regenerate_report_api_v1_scans__scan_id__report_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_html_api_v1_scans__scan_id__report_html_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_pdf_api_v1_scans__scan_id__report_pdf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_schedule_api_v1_schedule_preview_get: {
+        parameters: {
+            query: {
+                cron: string;
+                count?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreview"];
                 };
             };
             /** @description Validation Error */
@@ -1509,6 +1937,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_schedule_api_v1_targets__target_id__schedule_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
             };
             /** @description Validation Error */
             422: {

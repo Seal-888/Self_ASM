@@ -39,12 +39,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       python3.12 python3.12-venv nmap libpcap0.8t64 ca-certificates \
+      libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-nanum \
  && rm -rf /var/lib/apt/lists/* \
  && python3.12 -m venv /opt/venv \
  && useradd --create-home --uid 10001 asm
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.txt requirements-worker.txt ./
+RUN pip install -r requirements-worker.txt
 COPY --from=pdtools /out/ /usr/local/bin/
 COPY --chown=asm:asm . .
 RUN mkdir -p /home/asm/nuclei-templates && chown -R asm:asm /home/asm
@@ -53,6 +54,7 @@ USER asm
 # 런타임에 "permission denied: could not read flags"로 실패하므로 반드시 asm 사용자로 확인한다.
 RUN naabu -version 2>&1 | tail -1 && httpx -version 2>&1 | tail -1 && tlsx -version 2>&1 | tail -1 \
  && nuclei -version 2>&1 | tail -1 && nmap --version | head -1 \
+ && python -c "import weasyprint; print('weasyprint', weasyprint.__version__)" && fc-list | grep -qi nanumgothic \
  && test -O "$HOME/.config"
 ENTRYPOINT ["./entrypoint-worker.sh"]
 CMD ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=INFO", "--concurrency=2", "-Q", "scans,default"]

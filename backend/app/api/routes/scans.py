@@ -2,20 +2,25 @@ import asyncio
 import json
 import logging
 from datetime import UTC, datetime
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import DB, AppSettings, ClientIP, RedisDep
-from app.api.routes.targets import check_target
 from app.api.schemas import Page, ScanIn, ScanOut, ScanProgress
 from app.core.config import get_settings
 from app.core.security import CurrentPrincipal, authenticate_token
 from app.db.session import _session_factory
-from app.models import ScanJob, Target
+from app.models import ScanJob, ScanReport, Target
 from app.models.scan import ACTIVE_STATUSES, TERMINAL_STATUSES
+from app.reports.pdf import mark_pending
+from app.reports.scan_report import render_scan_report
 from app.services.audit import audit
+from app.services.scan_requests import ScanRequestError, start_scan
 from app.worker import dispatch, progress
 
 log = logging.getLogger(__name__)
@@ -43,39 +48,10 @@ def create_scan(body: ScanIn, db: DB, redis: RedisDep, settings: AppSettings, pr
     target = db.get(Target, body.target_id)
     if target is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "not_found", "message": "target not found"})
-    # 등록 이후 스코프가 바뀌었을 수 있으므로 요청 시점에 다시 검사한다
-    check_target(db, str(target.value), settings)
-
-    # 같은 대상의 동시 스캔 방지 (대상 행 잠금으로 경쟁 상태 차단)
-    db.execute(select(Target.id).where(Target.id == target.id).with_for_update())
-    active = db.scalar(select(ScanJob.id).where(ScanJob.target_id == target.id, ScanJob.status.in_(ACTIVE_STATUSES)))
-    if active:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"code": "scan_active", "message": f"이미 진행 중인 스캔이 있습니다 (id={active})."},
-        )
-
-    job = ScanJob(target_id=target.id, profile=body.profile, status="queued", requested_by=principal.subject,
-                  progress=progress.initial_progress())  # fmt: skip
-    db.add(job)
-    db.flush()
-    audit(db, actor=principal.subject, action="scan.create", object_type="scan_job", object_id=job.id,
-          detail={"target": str(target.value), "profile": body.profile}, client_ip=ip)  # fmt: skip
-    db.commit()
-
     try:
-        job.celery_task_id = dispatch.enqueue_scan(job.id)
-    except Exception as e:
-        log.exception("enqueue failed for scan %s", job.id)
-        job.status, job.error, job.finished_at = "failed", "queue unavailable", datetime.now(UTC)
-        db.commit()
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            {"code": "queue_unavailable", "message": "작업 큐에 연결할 수 없습니다."},
-        ) from e
-    progress.write_progress(redis, job.id, progress.initial_progress())
-    db.commit()
-    db.refresh(job)
+        job = start_scan(db, redis, target, body.profile, actor=principal.subject, settings=settings, client_ip=ip)
+    except ScanRequestError as e:
+        raise HTTPException(e.status, e.as_detail()) from e
     return to_out(job, redis)
 
 
@@ -190,3 +166,63 @@ async def scan_progress_ws(websocket: WebSocket, scan_id: int) -> None:
             await asyncio.sleep(WS_POLL_S)
     except WebSocketDisconnect:
         return
+
+
+# ── 스캔 요약 리포트 (HTML 즉시 렌더링, PDF는 worker가 생성) ──
+class ReportStatus(BaseModel):
+    status: Literal["none", "pending", "ready", "failed"]
+    error: str | None = None
+    generated_at: datetime | None = None
+    size: int | None = None
+
+
+def _terminal_job(db, scan_id: int) -> ScanJob:
+    job = db.get(ScanJob, scan_id)
+    if job is None:
+        raise _not_found()
+    if job.status not in TERMINAL_STATUSES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "scan_not_finished", "message": "스캔이 끝난 뒤에 리포트를 만들 수 있습니다."}
+        )
+    return job
+
+
+@router.get("/{scan_id}/report.html", response_class=HTMLResponse, responses={200: {"content": {"text/html": {}}}})
+def report_html(scan_id: int, db: DB, settings: AppSettings) -> HTMLResponse:
+    job = _terminal_job(db, scan_id)
+    return HTMLResponse(render_scan_report(db, job, settings), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{scan_id}/report", response_model=ReportStatus)
+def report_status(scan_id: int, db: DB) -> ReportStatus:
+    if db.get(ScanJob, scan_id) is None:
+        raise _not_found()
+    r = db.get(ScanReport, scan_id)
+    if r is None:
+        return ReportStatus(status="none")
+    return ReportStatus(status=r.status, error=r.error, generated_at=r.generated_at, size=len(r.pdf) if r.pdf else None)
+
+
+@router.get("/{scan_id}/report.pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+def report_pdf(scan_id: int, db: DB) -> Response:
+    r = db.get(ScanReport, scan_id)
+    if r is None or r.status != "ready" or not r.pdf:
+        code = "report_failed" if r is not None and r.status == "failed" else "report_not_ready"
+        raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": code, "message": "PDF 리포트가 아직 없습니다. 다시 만들기를 요청하세요."})
+    return Response(r.pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="asm-scan-{scan_id}-report.pdf"', "Cache-Control": "no-store"})  # fmt: skip
+
+
+@router.post("/{scan_id}/report", response_model=ReportStatus, status_code=status.HTTP_202_ACCEPTED)
+def regenerate_report(scan_id: int, db: DB, principal: CurrentPrincipal, ip: ClientIP) -> ReportStatus:
+    _terminal_job(db, scan_id)
+    mark_pending(db, scan_id)
+    audit(db, actor=principal.subject, action="report.generate", object_type="scan_job", object_id=scan_id, client_ip=ip)
+    db.commit()
+    try:
+        dispatch.enqueue_report(scan_id)
+    except Exception as e:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, {"code": "queue_unavailable", "message": "작업 큐에 연결할 수 없습니다."}
+        ) from e
+    return ReportStatus(status="pending")

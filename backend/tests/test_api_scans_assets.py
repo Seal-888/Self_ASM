@@ -90,8 +90,8 @@ def test_hosts_and_findings_after_scan(lab_api, db):
     hosts = api.get("/api/v1/hosts").json()
     assert hosts["total"] == 3
     top = hosts["items"][0]  # 위험도 순
-    assert (top["ip"], top["risk_score"], top["max_severity"], top["open_ports"]) == ("172.30.0.12", 40, "critical", 1)
-    assert api.get("/api/v1/hosts", params={"min_risk": 10}).json()["total"] == 2
+    assert (top["ip"], top["risk_score"], top["max_severity"], top["open_ports"]) == ("172.30.0.12", 71, "critical", 1)
+    assert api.get("/api/v1/hosts", params={"min_risk": 20}).json()["total"] == 2
     assert api.get("/api/v1/hosts", params={"cidr": "172.30.0.10/31"}).json()["total"] == 2
     assert api.get("/api/v1/hosts", params={"ip": "not-ip"}).status_code == 422
 
@@ -126,7 +126,7 @@ def test_finding_status_change_audited_and_updates_risk(lab_api, db):
     crit = api.get("/api/v1/findings", params={"severity": "critical"}).json()["items"][0]
     r = api.patch(f"/api/v1/findings/{crit['id']}", json={"status": "accepted", "note": "의도된 노출 (랩)"})
     assert r.status_code == 200 and r.json()["status"] == "accepted" and r.json()["status_note"] == "의도된 노출 (랩)"
-    assert api.get(f"/api/v1/hosts/{crit['host_id']}").json()["risk_score"] == 0
+    assert api.get(f"/api/v1/hosts/{crit['host_id']}").json()["risk_score"] == 22  # 노출 포트(6379) 가중치만 남음
     assert api.get("/api/v1/findings", params={"status": "open"}).json()["total"] == 4
     assert api.patch(f"/api/v1/findings/{crit['id']}", json={"status": "wontfix"}).status_code == 422
     audit = db.scalars(select(AuditLog).where(AuditLog.action == "finding.status")).one()

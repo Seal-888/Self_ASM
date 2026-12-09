@@ -21,3 +21,4 @@ extend-immutable-calls = ["fastapi.Query", "fastapi.Depends"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106"]
+"app/reports/scan_report.py" = ["E501"]  # 인라인 CSS/HTML 템플릿

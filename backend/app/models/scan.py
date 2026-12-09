@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, LargeBinary, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -44,8 +44,22 @@ class ScanSnapshot(Base):
     created_at: Mapped[datetime] = created_at()
 
 
+class ScanReport(Base):
+    """스캔 요약 리포트 PDF (worker가 WeasyPrint로 생성). HTML은 요청 시 렌더링한다."""
+
+    __tablename__ = "scan_reports"
+
+    scan_job_id: Mapped[int] = mapped_column(ForeignKey("scan_jobs.id", ondelete="CASCADE"), primary_key=True)
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary)
+    status: Mapped[str] = mapped_column(str_enum("pending", "ready", "failed", name="report_status"), nullable=False,
+                                        server_default="pending")  # fmt: skip
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created_at()
+    generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Change(Base):
-    """이전 스캔 대비 변화. Phase 3에서 채운다."""
+    """직전 성공 스캔 대비 변화 (app/worker/diff.py)."""
 
     __tablename__ = "changes"
 

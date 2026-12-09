@@ -1,0 +1,16 @@
+# worker 이미지 전용 (PDF 리포트). API 이미지에는 설치하지 않는다. docs/DECISIONS.md D-039
+# 재생성: uv pip compile requirements-worker.in --python-version 3.12 --no-header --no-annotate
+-r requirements.txt
+brotli==1.2.1
+cffi==2.1.1
+cssselect2==0.10.1
+fonttools==4.69.1
+pillow==13.0.0
+pycparser==3.12
+pydyf==0.13.0
+pyphen==0.19.0
+tinycss2==1.5.1
+tinyhtml5==2.1.0
+weasyprint==70.0
+webencodings==0.6.1
+zopfli==0.4.3
