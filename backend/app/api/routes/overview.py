@@ -8,8 +8,10 @@ from sqlalchemy import func, select
 from app.api.deps import DB
 from app.api.routes.assets import _host_summary_query, _summary
 from app.api.schemas import HostSummary, Page
+from app.core.security import Principal, Viewer
 from app.models import Change, Finding, Host, ScanJob, Service, Target
 from app.models._types import SEVERITIES
+from app.services.visibility import ip_clause, restrict, target_clause
 
 router = APIRouter(tags=["overview"])
 
@@ -44,27 +46,31 @@ def _change_out(c: Change, target_id: int | None = None, target_value=None) -> C
                      created_at=c.created_at)  # fmt: skip
 
 
-def _changes_select():
-    return (
-        select(Change, Target.id, Target.value).join(ScanJob, ScanJob.id == Change.scan_job_id).join(Target, Target.id == ScanJob.target_id)
-    )
+def _changes_select(principal: Principal):
+    q = select(Change, Target.id, Target.value).join(ScanJob, ScanJob.id == Change.scan_job_id).join(Target, Target.id == ScanJob.target_id)
+    return restrict(q, target_clause(principal, Target.value))
 
 
 @router.get("/overview", response_model=Overview)
-def overview(db: DB) -> Overview:
-    by_sev = dict.fromkeys(SEVERITIES, 0) | dict(
-        db.execute(select(Finding.severity, func.count()).where(Finding.status == "open").group_by(Finding.severity)).all()
-    )
-    top = db.execute(_host_summary_query().where(Host.risk_score > 0).order_by(Host.risk_score.desc(), Host.ip).limit(10)).all()
-    changes = db.execute(_changes_select().order_by(Change.created_at.desc(), Change.id.desc()).limit(5)).all()
+def overview(db: DB, principal: Viewer) -> Overview:
+    """대시보드 요약. 팀 사용자에게는 팀 스코프 안의 숫자만 집계한다 (D-052)."""
+    hosts_vis, targets_vis = ip_clause(principal, Host.ip), target_clause(principal, Target.value)
+    open_findings = select(Finding.severity, func.count()).outerjoin(Host, Host.id == Finding.host_id).where(Finding.status == "open")
+    by_sev = dict.fromkeys(SEVERITIES, 0) | dict(db.execute(restrict(open_findings, hosts_vis).group_by(Finding.severity)).all())
+    top_q = _host_summary_query().where(Host.risk_score > 0).order_by(Host.risk_score.desc(), Host.ip).limit(10)
+    top = db.execute(restrict(top_q, hosts_vis)).all()
+    changes = db.execute(_changes_select(principal).order_by(Change.created_at.desc(), Change.id.desc()).limit(5)).all()
+    open_svc = select(Service.id).join(Host, Host.id == Service.host_id).where(Service.state == "open")
+    open_svc = restrict(open_svc, hosts_vis)
+    scans = select(ScanJob.status, func.count()).join(Target, Target.id == ScanJob.target_id)
     return Overview(
-        hosts=db.scalar(select(func.count(Host.id))) or 0,
-        exposed_hosts=db.scalar(select(func.count(func.distinct(Service.host_id))).where(Service.state == "open")) or 0,
-        open_ports=db.scalar(select(func.count(Service.id)).where(Service.state == "open")) or 0,
+        hosts=db.scalar(restrict(select(func.count(Host.id)), hosts_vis)) or 0,
+        exposed_hosts=db.scalar(open_svc.with_only_columns(func.count(func.distinct(Service.host_id)))) or 0,
+        open_ports=db.scalar(open_svc.with_only_columns(func.count(Service.id))) or 0,
         open_findings=sum(by_sev.values()),
         findings_by_severity=by_sev,
-        scans_by_status=dict(db.execute(select(ScanJob.status, func.count()).group_by(ScanJob.status)).all()),
-        last_scan_at=db.scalar(select(func.max(ScanJob.finished_at))),
+        scans_by_status=dict(db.execute(restrict(scans, targets_vis).group_by(ScanJob.status)).all()),
+        last_scan_at=db.scalar(restrict(select(func.max(ScanJob.finished_at)).join(Target, Target.id == ScanJob.target_id), targets_vis)),
         recent_changes=[_change_out(*row) for row in changes],
         top_hosts=[HostSummary.model_validate(_summary(r)) for r in top],
     )
@@ -73,6 +79,7 @@ def overview(db: DB) -> Overview:
 @router.get("/changes", response_model=Page[ChangeOut])
 def list_changes(
     db: DB,
+    principal: Viewer,
     scan_job_id: int | None = None,
     target_id: int | None = None,
     change_type: list[str] = Query(default=[]),
@@ -83,7 +90,7 @@ def list_changes(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> dict:
-    q = _changes_select()
+    q = _changes_select(principal)
     if scan_job_id is not None:
         q = q.where(Change.scan_job_id == scan_job_id)
     if target_id is not None:

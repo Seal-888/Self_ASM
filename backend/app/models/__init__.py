@@ -8,6 +8,7 @@ from app.models.finding import Finding
 from app.models.scan import Change, ScanJob, ScanReport, ScanSnapshot
 from app.models.scope import ScopeRuleModel
 from app.models.target import Target
+from app.models.user import Team, User, team_members
 
 __all__ = [
     "AppSetting",
@@ -26,5 +27,8 @@ __all__ = [
     "ScopeRuleModel",
     "Service",
     "Target",
+    "Team",
+    "User",
+    "team_members",
     "WebEndpoint",
 ]

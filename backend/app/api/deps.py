@@ -25,7 +25,10 @@ def client_ip(request: Request) -> str | None:
 
     nginx 뒤에서는 uvicorn --proxy-headers가 X-Forwarded-For를 반영한다.
     """
-    host = request.client.host if request.client else None
+    return normalize_ip(request.client.host if request.client else None)
+
+
+def normalize_ip(host: str | None) -> str | None:
     try:
         return str(ipaddress.ip_address(host)) if host else None
     except ValueError:

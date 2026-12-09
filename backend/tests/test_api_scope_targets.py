@@ -13,12 +13,12 @@ def add_scope(api, cidr, type_="allow"):
 
 def test_scope_crud_and_audit(api, db):
     rule = add_scope(api, "52.95.110.0/24")
-    assert rule["cidr"] == "52.95.110.0/24" and rule["created_by"] == "admin"
+    assert rule["cidr"] == "52.95.110.0/24" and rule["created_by"] == "break-glass"
     assert [r["id"] for r in api.get("/api/v1/scope").json()] == [rule["id"]]
     assert api.post("/api/v1/scope", json={"cidr": "52.95.110.0/24", "type": "allow"}).status_code == 409
     assert api.delete(f"/api/v1/scope/{rule['id']}").status_code == 204
     assert api.delete(f"/api/v1/scope/{rule['id']}").status_code == 404
-    actions = db.scalars(select(AuditLog.action).order_by(AuditLog.id)).all()
+    actions = db.scalars(select(AuditLog.action).where(AuditLog.action != "auth.break_glass").order_by(AuditLog.id)).all()
     assert actions == ["scope.create", "scope.delete"]
 
 

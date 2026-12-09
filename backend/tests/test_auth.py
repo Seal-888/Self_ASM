@@ -20,13 +20,14 @@ def test_api_rejects_non_bearer_scheme(client):
     assert r.status_code == 401
 
 
-def test_api_accepts_admin_token(client, auth_headers):
+def test_break_glass_token_is_admin(client, auth_headers, db):
     r = client.get("/api/v1/me", headers=auth_headers)
     assert r.status_code == 200
-    assert r.json() == {"subject": "admin", "roles": ["admin"], "auth_method": "admin_token"}
+    body = r.json()
+    assert (body["subject"], body["role"], body["roles"], body["auth_method"]) == ("break-glass", "admin", ["admin"], "break_glass")
 
 
-PUBLIC_PATHS = {"/healthz", "/readyz"}
+PUBLIC_PATHS = {"/healthz", "/readyz", "/api/v1/auth/config"}
 
 
 def unprotected_routes(client) -> tuple[list[str], int]:
@@ -56,7 +57,14 @@ def test_every_api_route_is_protected(client):
 
 def test_public_paths_are_only_health(client):
     paths = set(client.app.openapi()["paths"])
-    assert {p for p in paths if not p.startswith("/api/v1/")} == PUBLIC_PATHS
+    assert {p for p in paths if not p.startswith("/api/v1/")} | {"/api/v1/auth/config"} == PUBLIC_PATHS
+
+
+def test_auth_config_is_public_and_has_no_secrets(client):
+    r = client.get("/api/v1/auth/config")
+    assert r.status_code == 200
+    assert r.json() == {"oidc_enabled": True, "issuer": "https://idp.test/realms/asm", "client_id": "asm-web",
+                        "scope": "openid profile email", "break_glass_enabled": True}  # fmt: skip
 
 
 @pytest.mark.parametrize("token", ["short", "change-me-to-a-long-random-string-at-least-32-chars"])

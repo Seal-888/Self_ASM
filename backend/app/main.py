@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 
 from app import __version__
-from app.api.router import api_router, ws_router
+from app.api.router import api_router, public_router, ws_router
 from app.api.routes import health
 from app.core.config import get_settings
 
@@ -17,6 +17,7 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json" if is_dev else None,
     )
     app.include_router(health.router)
+    app.include_router(public_router)
     app.include_router(api_router)
     app.include_router(ws_router)
     _document_ws_messages(app)

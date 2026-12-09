@@ -109,7 +109,7 @@ def test_scan_settings_update_validate_audit_reset(api, db):
     new = {"naabu_rate": 100, "naabu_concurrency": 10, "nuclei_rate_limit": 20, "nuclei_concurrency": 5}
     r = api.put("/api/v1/settings/scan", json=new)
     assert r.status_code == 200 and r.json()["effective"] == new and r.json()["overridden"] is True
-    assert r.json()["updated_by"] == "admin"
+    assert r.json()["updated_by"] == "break-glass"
 
     too_fast = new | {"naabu_rate": HARD_LIMITS["naabu_rate"].max + 1}
     assert api.put("/api/v1/settings/scan", json=too_fast).status_code == 422

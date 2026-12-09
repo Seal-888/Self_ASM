@@ -9,11 +9,12 @@ from app.core.config import Settings
 from app.core.cron import CronError, next_runs
 from app.core.cron import validate as validate_cron
 from app.core.scope import IPNetwork
-from app.core.security import CurrentPrincipal
+from app.core.security import Admin, Principal, Viewer, require_role
 from app.models import ScanJob, Target
 from app.models.scan import ACTIVE_STATUSES
 from app.services.audit import audit
 from app.services.scan_requests import ScanRequestError, check_target_value
+from app.services.visibility import restrict, target_clause
 from app.worker.scheduler import compute_next_run
 
 router = APIRouter(prefix="/targets", tags=["targets"])
@@ -28,7 +29,7 @@ def check_target(db, value: str, settings: Settings) -> IPNetwork:
 
 
 @router.post("", response_model=TargetOut, status_code=status.HTTP_201_CREATED)
-def create_target(body: TargetIn, db: DB, settings: AppSettings, principal: CurrentPrincipal, ip: ClientIP) -> Target:
+def create_target(body: TargetIn, db: DB, settings: AppSettings, principal: Admin, ip: ClientIP) -> Target:
     net = check_target(db, body.value, settings)
     if db.scalar(select(Target.id).where(Target.value == str(net))):
         raise HTTPException(status.HTTP_409_CONFLICT, {"code": "duplicate", "message": f"{net}은(는) 이미 등록된 대상입니다."})
@@ -43,23 +44,30 @@ def create_target(body: TargetIn, db: DB, settings: AppSettings, principal: Curr
 
 
 @router.get("", response_model=Page[TargetOut])
-def list_targets(db: DB, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)) -> dict:
-    total = db.scalar(select(func.count(Target.id)))
-    items = db.scalars(select(Target).order_by(Target.id.desc()).limit(limit).offset(offset)).all()
+def list_targets(db: DB, principal: Viewer, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)) -> dict:
+    vis = target_clause(principal, Target.value)
+    total = db.scalar(restrict(select(func.count(Target.id)), vis))
+    items = db.scalars(restrict(select(Target), vis).order_by(Target.id.desc()).limit(limit).offset(offset)).all()
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
 @router.get("/{target_id}", response_model=TargetOut)
-def get_target(target_id: int, db: DB) -> Target:
-    target = db.get(Target, target_id)
+def get_target(target_id: int, db: DB, principal: Viewer) -> Target:
+    return visible_target(db, principal, target_id)
+
+
+def visible_target(db, principal: Principal, target_id: int, *, for_update: bool = False) -> Target:
+    """팀 스코프 밖이면 존재하지 않는 것처럼 404 (D-052)."""
+    q = restrict(select(Target).where(Target.id == target_id), target_clause(principal, Target.value))
+    target = db.scalar(q.with_for_update() if for_update else q)
     if target is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "not_found", "message": "target not found"})
     return target
 
 
 @router.delete("/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_target(target_id: int, db: DB, principal: CurrentPrincipal, ip: ClientIP) -> Response:
-    target = get_target(target_id, db)
+def delete_target(target_id: int, db: DB, principal: Admin, ip: ClientIP) -> Response:
+    target = visible_target(db, principal, target_id)
     active = db.scalar(select(ScanJob.id).where(ScanJob.target_id == target_id, ScanJob.status.in_(ACTIVE_STATUSES)))
     if active:
         raise HTTPException(status.HTTP_409_CONFLICT, {"code": "scan_active", "message": f"진행 중인 스캔이 있습니다 (id={active})."})
@@ -73,11 +81,9 @@ def delete_target(target_id: int, db: DB, principal: CurrentPrincipal, ip: Clien
 
 # ── 정기 스캔 ──
 @router.put("/{target_id}/schedule", response_model=TargetOut)
-def set_schedule(target_id: int, body: ScheduleIn, db: DB, settings: AppSettings, principal: CurrentPrincipal, ip: ClientIP) -> Target:
+def set_schedule(target_id: int, body: ScheduleIn, db: DB, settings: AppSettings, principal: Admin, ip: ClientIP) -> Target:
     """cron은 SCHEDULE_TIMEZONE 기준. 1시간보다 잦은 식은 거부(schedule_too_frequent)."""
-    target = db.get(Target, target_id, with_for_update=True)
-    if target is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "not_found", "message": "target not found"})
+    target = visible_target(db, principal, target_id, for_update=True)
     cron = (body.cron or "").strip() or None
     if body.enabled and not cron:
         raise HTTPException(
@@ -105,7 +111,7 @@ def set_schedule(target_id: int, body: ScheduleIn, db: DB, settings: AppSettings
 schedule_router = APIRouter(tags=["targets"])
 
 
-@schedule_router.get("/schedule/preview", response_model=SchedulePreview)
+@schedule_router.get("/schedule/preview", response_model=SchedulePreview, dependencies=[require_role("viewer")])
 def preview_schedule(settings: AppSettings, cron: str = Query(max_length=100), count: int = Query(5, ge=1, le=20)) -> SchedulePreview:
     """cron 식 검증 + 다음 실행 시각 미리보기 (UI 입력 도움)."""
     try:

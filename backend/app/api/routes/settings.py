@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from app.api.deps import DB, AppSettings, ClientIP
-from app.core.security import CurrentPrincipal
+from app.core.security import Admin, Viewer
 from app.models import AppSetting
 from app.services import scan_settings as ss
 from app.services.audit import audit
@@ -67,12 +67,12 @@ def _out(db: DB, settings: AppSettings) -> ScanSettingsOut:
 
 
 @router.get("/scan", response_model=ScanSettingsOut)
-def get_scan_settings(db: DB, settings: AppSettings) -> ScanSettingsOut:
+def get_scan_settings(db: DB, settings: AppSettings, principal: Viewer) -> ScanSettingsOut:
     return _out(db, settings)
 
 
 @router.put("/scan", response_model=ScanSettingsOut)
-def put_scan_settings(body: ScanRates, db: DB, settings: AppSettings, principal: CurrentPrincipal, ip: ClientIP) -> ScanSettingsOut:
+def put_scan_settings(body: ScanRates, db: DB, settings: AppSettings, principal: Admin, ip: ClientIP) -> ScanSettingsOut:
     """다음에 시작하는 스캔부터 적용된다(실행 중인 스캔에는 영향 없음)."""
     before = ss.effective_rates(db, settings)
     ss.save_overrides(db, body.model_dump(), principal.subject)
@@ -83,7 +83,7 @@ def put_scan_settings(body: ScanRates, db: DB, settings: AppSettings, principal:
 
 
 @router.delete("/scan", response_model=ScanSettingsOut)
-def reset_scan_settings(db: DB, settings: AppSettings, principal: CurrentPrincipal, ip: ClientIP) -> ScanSettingsOut:
+def reset_scan_settings(db: DB, settings: AppSettings, principal: Admin, ip: ClientIP) -> ScanSettingsOut:
     """저장된 값을 지우고 .env 기본값으로 되돌린다."""
     ss.reset_overrides(db)
     audit(db, actor=principal.subject, action="settings.scan_rates_reset", object_type="settings",

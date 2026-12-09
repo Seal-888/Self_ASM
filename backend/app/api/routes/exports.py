@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
@@ -13,7 +14,8 @@ from sqlalchemy import select
 
 from app.api.deps import DB, ClientIP
 from app.api.routes.assets import FindingFilter, HostFilter, finding_filter, findings_select, host_filter, hosts_select, summaries
-from app.core.security import CurrentPrincipal
+from app.api.routes.audit_logs import AuditFilter, audit_filter, audit_select
+from app.core.security import Admin, Viewer
 from app.models import AwsResource, Service
 from app.services.audit import audit
 
@@ -56,8 +58,8 @@ def _download(name: str, body: Iterator[str]) -> StreamingResponse:
 
 
 @router.get("/findings.csv", response_class=StreamingResponse, responses={200: {"content": {"text/csv": {}}}})
-def export_findings(db: DB, f: Annotated[FindingFilter, Depends(finding_filter)], principal: CurrentPrincipal, ip: ClientIP):
-    rows = db.execute(findings_select(f).limit(MAX_ROWS)).all()
+def export_findings(db: DB, f: Annotated[FindingFilter, Depends(finding_filter)], principal: Viewer, ip: ClientIP):
+    rows = db.execute(findings_select(f, principal).limit(MAX_ROWS)).all()
     audit(db, actor=principal.subject, action="export.findings", object_type="finding", detail={"rows": len(rows)}, client_ip=ip)
     db.commit()
     arns = dict(db.execute(select(AwsResource.id, AwsResource.arn)
@@ -70,8 +72,8 @@ def export_findings(db: DB, f: Annotated[FindingFilter, Depends(finding_filter)]
 
 
 @router.get("/hosts.csv", response_class=StreamingResponse, responses={200: {"content": {"text/csv": {}}}})
-def export_hosts(db: DB, f: Annotated[HostFilter, Depends(host_filter)], principal: CurrentPrincipal, ip: ClientIP):
-    rows = summaries(db, db.execute(hosts_select(f).limit(MAX_ROWS)).all())
+def export_hosts(db: DB, f: Annotated[HostFilter, Depends(host_filter)], principal: Viewer, ip: ClientIP):
+    rows = summaries(db, db.execute(hosts_select(f, principal).limit(MAX_ROWS)).all())
     ports: dict[int, list[str]] = defaultdict(list)
     if rows:
         svc = db.execute(
@@ -89,3 +91,15 @@ def export_hosts(db: DB, f: Annotated[HostFilter, Depends(host_filter)], princip
              [f"{a['account_id']}/{a['region']}/{a['resource_type']}:{a['name'] or a['arn']}" for a in r["aws"]],
              r["first_seen"], r["last_seen"]] for r in rows)  # fmt: skip
     return _download("assets", csv_stream(header, data))
+
+
+@router.get("/audit.csv", response_class=StreamingResponse, responses={200: {"content": {"text/csv": {}}}})
+def export_audit(db: DB, f: Annotated[AuditFilter, Depends(audit_filter)], principal: Admin, ip: ClientIP):
+    """감사 로그 CSV (admin). 내보내기 자체도 감사 로그에 남는다."""
+    rows = db.scalars(audit_select(f).limit(MAX_ROWS)).all()
+    audit(db, actor=principal.subject, action="export.audit", object_type="audit_log", detail={"rows": len(rows)}, client_ip=ip)
+    db.commit()
+    header = ["id", "created_at", "actor", "action", "object_type", "object_id", "client_ip", "detail"]
+    body = ([r.id, r.created_at, r.actor, r.action, r.object_type, r.object_id, r.client_ip,
+             json.dumps(r.detail, ensure_ascii=False, sort_keys=True)] for r in rows)  # fmt: skip
+    return _download("audit", csv_stream(header, body))

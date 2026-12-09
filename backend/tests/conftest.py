@@ -7,11 +7,18 @@ TEST_TOKEN = "test-token-0123456789abcdefghijklmnopqrstuvwxyz"
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")  # 예: postgresql+psycopg://asm:test@127.0.0.1:55432/asm_test
 
 
+OIDC_ISSUER = "https://idp.test/realms/asm"
+OIDC_AUDIENCE = "asm-api"
+OIDC_JWKS_URL = "http://idp.internal/realms/asm/certs"
+
+
 def _clear_caches():
+    from app.core import security
     from app.core.config import get_settings
     from app.db import session
 
     get_settings.cache_clear()
+    security._verifiers.clear()
     session.get_engine.cache_clear()
     session._session_factory.cache_clear()
 
@@ -20,11 +27,103 @@ def _clear_caches():
 def _env(monkeypatch):
     monkeypatch.setenv("ADMIN_TOKEN", TEST_TOKEN)
     monkeypatch.setenv("ASM_ENV", "dev")
+    monkeypatch.setenv("OIDC_ISSUER", OIDC_ISSUER)
+    monkeypatch.setenv("OIDC_AUDIENCE", OIDC_AUDIENCE)
+    monkeypatch.setenv("OIDC_JWKS_URL", OIDC_JWKS_URL)
+    monkeypatch.setenv("OIDC_CLIENT_ID", "asm-web")
+    _serve_jwks(monkeypatch)
     if TEST_DATABASE_URL:
         monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
     _clear_caches()
     yield
     _clear_caches()
+
+
+# ── OIDC: 테스트용 RSA 키로 서명한 JWT (Keycloak 없이) ─────────────
+
+
+@pytest.fixture(scope="session")
+def rsa_keys():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return {"kid-1": rsa.generate_private_key(public_exponent=65537, key_size=2048),
+            "other": rsa.generate_private_key(public_exponent=65537, key_size=2048)}  # fmt: skip
+
+
+_JWKS: dict = {"keys": []}
+JWKS_FETCHES: list[str] = []
+
+
+def _serve_jwks(monkeypatch):
+    """PyJWKClient의 네트워크 호출을 대체: 현재 _JWKS를 돌려준다."""
+    import jwt
+
+    def fetch_data(self):
+        JWKS_FETCHES.append(self.uri)
+        return _JWKS
+
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", fetch_data)
+
+
+def publish_jwks(keys: dict) -> None:
+    import json
+
+    from jwt.algorithms import RSAAlgorithm
+
+    _JWKS["keys"] = [{**json.loads(RSAAlgorithm.to_jwk(k.public_key())), "kid": kid, "use": "sig", "alg": "RS256"}
+                     for kid, k in keys.items()]  # fmt: skip
+
+
+def make_token(key, kid: str = "kid-1", alg: str = "RS256", **claims) -> str:
+    import time
+
+    import jwt
+
+    now = int(time.time())
+    body = {"iss": OIDC_ISSUER, "aud": OIDC_AUDIENCE, "sub": "user-1", "iat": now, "exp": now + 300,
+            "email": "user1@example.com", "email_verified": True, "preferred_username": "user1"} | claims  # fmt: skip
+    body = {k: v for k, v in body.items() if v is not None}
+    return jwt.encode(body, key, algorithm=alg, headers={"kid": kid})
+
+
+@pytest.fixture
+def oidc(rsa_keys):
+    """OIDC 토큰 발급기. publish된 키는 kid-1만 (other는 '모르는 키' 시험용)."""
+    publish_jwks({"kid-1": rsa_keys["kid-1"]})
+    JWKS_FETCHES.clear()
+
+    class Issuer:
+        keys = rsa_keys
+
+        @staticmethod
+        def token(**claims) -> str:
+            return make_token(rsa_keys["kid-1"], **claims)
+
+        @staticmethod
+        def headers(**claims) -> dict[str, str]:
+            return {"Authorization": f"Bearer {make_token(rsa_keys['kid-1'], **claims)}"}
+
+    return Issuer
+
+
+@pytest.fixture
+def make_user(db, oidc):
+    """앱 DB에 사용자를 만들고 그 사용자의 토큰 헤더를 돌려준다: make_user("operator", teams=[team_id])."""
+    from app.models import Team, User
+
+    counter = {"n": 0}
+
+    def _make(role: str | None, teams: list[int] | None = None, active: bool = True, **claims) -> dict[str, str]:
+        counter["n"] += 1
+        sub = claims.pop("sub", f"{role or 'norole'}-{counter['n']}")
+        email = claims.pop("email", f"{sub}@example.com")
+        user = User(issuer=OIDC_ISSUER, sub=sub, email=email, role=role, active=active)
+        user.teams = [db.get(Team, t) for t in teams or []]
+        db.add(user)
+        db.commit()
+        return oidc.headers(sub=sub, email=email, **claims)
+
+    return _make
 
 
 @pytest.fixture

@@ -31,6 +31,7 @@ class ScopeRuleIn(BaseModel):
     cidr: str = Field(max_length=64, examples=["203.0.113.0/24"])
     type: Literal["allow", "deny"]
     description: str | None = Field(default=None, max_length=500)
+    owner_team_id: int | None = Field(default=None, description="소유 팀. 비우면 전역 규칙 (admin만 봄, D-052)")
 
 
 class ScopeRuleOut(_ORM):
@@ -38,6 +39,8 @@ class ScopeRuleOut(_ORM):
     cidr: Any
     type: str
     description: str | None
+    owner_team_id: int | None = None
+    managed_by: str | None = None
     created_by: str | None
     created_at: datetime
 
@@ -349,3 +352,78 @@ class AwsPortExposure(BaseModel):
 FindingOut.model_rebuild()
 HostSummary.model_rebuild()
 HostDetail.model_rebuild()
+
+
+# ── users / teams / audit (Phase 5) ──
+Role = Literal["viewer", "operator", "admin"]
+
+
+class TeamRefOut(_ORM):
+    id: int
+    name: str
+
+
+class UserOut(_ORM):
+    id: int
+    issuer: str
+    sub: str
+    email: str | None
+    name: str | None
+    username: str | None
+    role: Role | None
+    active: bool
+    created_at: datetime
+    last_login_at: datetime | None
+    teams: list[TeamRefOut]
+
+
+class UserPatch(BaseModel):
+    """보낸 필드만 바꾼다. role에 null을 보내면 권한을 회수한다."""
+
+    role: Role | None = None
+    active: bool | None = None
+    team_ids: list[int] | None = Field(default=None, max_length=100)
+
+
+class TeamIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100, pattern=r"^[^\s].*$")
+    description: str | None = Field(default=None, max_length=500)
+
+
+class TeamPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\s].*$")
+    description: str | None = Field(default=None, max_length=500)
+
+
+class TeamOut(_ORM):
+    id: int
+    name: str
+    description: str | None
+    created_at: datetime
+    members: list[TeamRefOut] = []  # 사용자 id와 표시 이름
+    rule_count: int = 0
+
+
+class AuditLogOut(_ORM):
+    id: int
+    actor: str
+    action: str
+    object_type: str
+    object_id: str | None
+    detail: dict[str, Any]
+    client_ip: Any
+    created_at: datetime
+
+    @field_serializer("client_ip")
+    def _ip(self, v: Any) -> str | None:
+        return str(v) if v is not None else None
+
+
+class AuthConfig(BaseModel):
+    """로그인 화면이 인증 전에 읽는 공개 설정. 비밀값은 없다."""
+
+    oidc_enabled: bool
+    issuer: str | None
+    client_id: str | None
+    scope: str
+    break_glass_enabled: bool

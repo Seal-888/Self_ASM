@@ -26,12 +26,12 @@ from app.aws.session import AwsInputError, validate_account
 from app.aws.store import release_account, sync_auto_register
 from app.core.cron import CronError
 from app.core.cron import validate as validate_cron
-from app.core.security import CurrentPrincipal
+from app.core.security import Admin, require_role
 from app.models import AwsAccount, AwsJob, AwsResource, AwsResourceIp
 from app.services.audit import audit
 from app.worker.scheduler import compute_next_run
 
-router = APIRouter(prefix="/aws", tags=["aws"])
+router = APIRouter(prefix="/aws", tags=["aws"], dependencies=[require_role("admin")])  # AWS 연동은 전부 admin 전용 (D-052)
 
 
 def _err(code: int, key: str, message: str) -> HTTPException:
@@ -81,7 +81,7 @@ def _validate(account_id: str, role_arn: str, external_id: str, regions: list[st
 
 # ── 계정 ──
 @router.post("/accounts", response_model=AwsAccountOut, status_code=status.HTTP_201_CREATED)
-def create_account(body: AwsAccountIn, db: DB, principal: CurrentPrincipal, ip: ClientIP) -> dict:
+def create_account(body: AwsAccountIn, db: DB, principal: Admin, ip: ClientIP) -> dict:
     v = _validate(body.account_id, body.role_arn, body.external_id, body.regions)
     if db.scalar(select(AwsAccount.id).where(AwsAccount.account_id == v.account_id)):
         raise _err(status.HTTP_409_CONFLICT, "duplicate", f"계정 {v.account_id}은(는) 이미 등록되어 있습니다.")
@@ -110,7 +110,7 @@ def get_account(account_pk: int, db: DB) -> dict:
 
 
 @router.patch("/accounts/{account_pk}", response_model=AwsAccountOut)
-def update_account(account_pk: int, body: AwsAccountPatch, db: DB, settings: AppSettings, principal: CurrentPrincipal,
+def update_account(account_pk: int, body: AwsAccountPatch, db: DB, settings: AppSettings, principal: Admin,
                    ip: ClientIP) -> dict:  # fmt: skip
     a = _get_account(db, account_pk, lock=True)
     changes = body.model_dump(exclude_unset=True)
@@ -142,7 +142,7 @@ def update_account(account_pk: int, body: AwsAccountPatch, db: DB, settings: App
 
 
 @router.delete("/accounts/{account_pk}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_account(account_pk: int, db: DB, principal: CurrentPrincipal, ip: ClientIP) -> Response:
+def delete_account(account_pk: int, db: DB, principal: Admin, ip: ClientIP) -> Response:
     a = _get_account(db, account_pk, lock=True)
     active = db.scalar(select(AwsJob.id).where(AwsJob.account_pk == a.id, AwsJob.status.in_(("queued", "running"))))
     if active:
@@ -156,7 +156,7 @@ def delete_account(account_pk: int, db: DB, principal: CurrentPrincipal, ip: Cli
 
 
 @router.post("/accounts/{account_pk}/verify", response_model=AwsVerifyOut)
-def verify_account(account_pk: int, db: DB, principal: CurrentPrincipal, ip: ClientIP) -> dict:
+def verify_account(account_pk: int, db: DB, principal: Admin, ip: ClientIP) -> dict:
     """worker가 AssumeRole → GetCallerIdentity를 해 보고 결과를 돌려준다 (최대 45초 대기)."""
     from app.worker import dispatch
 
@@ -182,17 +182,17 @@ def _start(db, account_pk: int, kind: str, principal, ip) -> AwsJob:
 
 
 @router.post("/accounts/{account_pk}/collect", response_model=AwsJobOut, status_code=status.HTTP_202_ACCEPTED)
-def collect(account_pk: int, db: DB, principal: CurrentPrincipal, ip: ClientIP) -> AwsJob:
+def collect(account_pk: int, db: DB, principal: Admin, ip: ClientIP) -> AwsJob:
     return _start(db, account_pk, "collect", principal, ip)
 
 
 @router.post("/accounts/{account_pk}/prowler", response_model=AwsJobOut, status_code=status.HTTP_202_ACCEPTED)
-def prowler(account_pk: int, db: DB, principal: CurrentPrincipal, ip: ClientIP) -> AwsJob:
+def prowler(account_pk: int, db: DB, principal: Admin, ip: ClientIP) -> AwsJob:
     return _start(db, account_pk, "prowler", principal, ip)
 
 
 @router.put("/accounts/{account_pk}/schedule", response_model=AwsAccountOut)
-def set_schedule(account_pk: int, body: AwsScheduleIn, db: DB, settings: AppSettings, principal: CurrentPrincipal,
+def set_schedule(account_pk: int, body: AwsScheduleIn, db: DB, settings: AppSettings, principal: Admin,
                  ip: ClientIP) -> dict:  # fmt: skip
     """정기 수집. Prowler가 켜진 계정은 같은 시각에 Prowler도 실행한다. cron은 SCHEDULE_TIMEZONE 기준."""
     a = _get_account(db, account_pk, lock=True)
