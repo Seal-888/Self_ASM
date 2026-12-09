@@ -26,15 +26,37 @@ def test_api_accepts_admin_token(client, auth_headers):
     assert r.json() == {"subject": "admin", "roles": ["admin"], "auth_method": "admin_token"}
 
 
-def test_every_api_route_is_protected(client):
-    """새 라우트가 추가돼도 /api/v1 아래는 전부 인증을 요구해야 한다 (회귀 방지)."""
-    from fastapi.routing import APIRoute
+PUBLIC_PATHS = {"/healthz", "/readyz"}
 
-    for route in client.app.routes:
-        if isinstance(route, APIRoute) and route.path.startswith("/api/v1"):
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                r = client.request(method, route.path.replace("{", "").replace("}", ""))
-                assert r.status_code == 401, f"{method} {route.path} is not protected"
+
+def unprotected_routes(client) -> tuple[list[str], int]:
+    """OpenAPI에 노출된 모든 HTTP 경로(공개 헬스체크 제외)를 토큰 없이 호출해서 401이 아닌 것을 돌려준다.
+
+    FastAPI 0.16x부터 app.routes가 include된 라우터를 펼치지 않으므로, 공개 API인 OpenAPI 스키마로 열거한다.
+    """
+    import re
+
+    bad, checked = [], 0
+    for path, ops in client.app.openapi()["paths"].items():
+        if path in PUBLIC_PATHS:
+            continue
+        concrete = re.sub(r"\{[^}]+\}", "1", path)
+        for method in ops:
+            checked += 1
+            if client.request(method.upper(), concrete).status_code != 401:
+                bad.append(f"{method.upper()} {path}")
+    return bad, checked
+
+
+def test_every_api_route_is_protected(client):
+    bad, checked = unprotected_routes(client)
+    assert bad == []
+    assert checked >= 15, f"only {checked} routes checked; route enumeration is broken"
+
+
+def test_public_paths_are_only_health(client):
+    paths = set(client.app.openapi()["paths"])
+    assert {p for p in paths if not p.startswith("/api/v1/")} == PUBLIC_PATHS
 
 
 @pytest.mark.parametrize("token", ["short", "change-me-to-a-long-random-string-at-least-32-chars"])
@@ -57,3 +79,17 @@ def test_docs_disabled_in_prod(monkeypatch):
     c = TestClient(create_app())
     assert c.get("/api/docs").status_code == 404
     assert c.get("/api/openapi.json").status_code == 404
+
+
+def test_protection_check_detects_unprotected_route():
+    """위 검사 자체가 동작하는지 확인: 인증 없는 라우트를 몰래 추가하면 잡아내야 한다."""
+    from fastapi import APIRouter
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    app = create_app()
+    leak = APIRouter(prefix="/api/v1")
+    leak.add_api_route("/leak", lambda: {"secret": True}, methods=["GET"])
+    app.include_router(leak)
+    assert unprotected_routes(TestClient(app))[0] == ["GET /api/v1/leak"]

@@ -38,18 +38,26 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def authenticate_token(token: str | None, settings: Settings) -> Principal | None:
+    """토큰 → Principal. HTTP와 WebSocket이 공유하는 유일한 검증 로직 (Phase 5: OIDC JWT 검증으로 교체)."""
+    if not token:
+        return None
+    expected = settings.admin_token.get_secret_value().encode()
+    if not secrets.compare_digest(token.encode(), expected):
+        return None
+    return Principal(subject="admin", roles=frozenset({"admin"}), auth_method="admin_token")
+
+
 def get_current_principal(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Principal:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise _unauthorized()
-
-    expected = settings.admin_token.get_secret_value().encode()
-    if not secrets.compare_digest(credentials.credentials.encode(), expected):
+    principal = authenticate_token(credentials.credentials, settings)
+    if principal is None:
         raise _unauthorized()
-
-    return Principal(subject="admin", roles=frozenset({"admin"}), auth_method="admin_token")
+    return principal
 
 
 CurrentPrincipal = Annotated[Principal, Depends(get_current_principal)]
