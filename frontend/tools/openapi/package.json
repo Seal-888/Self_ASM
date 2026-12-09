@@ -1,0 +1,9 @@
+{
+  "name": "aws-asm-openapi-gen",
+  "private": true,
+  "description": "openapi-typescript는 TypeScript 5 컴파일러 API가 필요해 TS 7을 쓰는 앱과 의존성을 분리한다.",
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

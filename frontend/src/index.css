@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+/* 다크 모드가 기본이다 (index.html의 class="dark", color-scheme). */
+:root {
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
+}
+body {
+  @apply bg-slate-950 text-slate-100 antialiased;
+}

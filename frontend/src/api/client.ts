@@ -1,36 +1,74 @@
-// API 클라이언트. 인증 방식은 이 모듈 안에만 둔다 (Phase 5에서 OIDC로 교체할 지점).
-
-const TOKEN_KEY = "asm.token";
-
-export const auth = {
-  getToken: () => sessionStorage.getItem(TOKEN_KEY),
-  setToken: (t: string) => sessionStorage.setItem(TOKEN_KEY, t),
-  clear: () => sessionStorage.removeItem(TOKEN_KEY),
-};
+// OpenAPI 스키마(openapi.json → schema.d.ts, `npm run gen:api`)로 타입이 정해지는 API 클라이언트.
+import createClient, { type Middleware } from "openapi-fetch";
+import { authProvider } from "../auth/provider";
+import type { paths } from "./schema";
 
 export class ApiError extends Error {
   constructor(
     public status: number,
+    public code: string,
     message: string,
+    public fields: Record<string, string> = {},
   ) {
     super(message);
   }
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  const token = auth.getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+const authMiddleware: Middleware = {
+  onRequest({ request }) {
+    const h = authProvider.authorizationHeader();
+    if (h) request.headers.set("Authorization", h);
+    return request;
+  },
+  onResponse({ response }) {
+    // 토큰이 만료/교체되면 로그인 화면으로
+    if (response.status === 401) authProvider.logout();
+    return response;
+  },
+};
 
-  const res = await fetch(path, { ...init, headers });
-  if (res.status === 401) auth.clear();
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, body.detail ?? res.statusText);
+export const api = createClient<paths>({ baseUrl: "" });
+api.use(authMiddleware);
+
+type ValidationItem = { loc?: (string | number)[]; msg?: string };
+
+export function toApiError(status: number, body: unknown): ApiError {
+  const detail = (body as { detail?: unknown } | undefined)?.detail;
+  if (detail && typeof detail === "object" && !Array.isArray(detail) && "message" in detail) {
+    const d = detail as { code?: string; message: string };
+    return new ApiError(status, d.code ?? "error", d.message);
   }
-  return res.json() as Promise<T>;
+  if (Array.isArray(detail)) {
+    // FastAPI/Pydantic 검증 오류: 필드별 메시지
+    const fields: Record<string, string> = {};
+    for (const item of detail as ValidationItem[]) {
+      const field = String(item.loc?.[item.loc.length - 1] ?? "body");
+      fields[field] = item.msg ?? "invalid";
+    }
+    const msg = Object.entries(fields)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(", ");
+    return new ApiError(status, "validation_error", msg, fields);
+  }
+  if (typeof detail === "string") return new ApiError(status, "error", detail);
+  if (status === 401) return new ApiError(status, "unauthorized", "인증이 필요합니다.");
+  return new ApiError(status, "http_error", `요청 실패 (HTTP ${status})`);
 }
 
-export type Principal = { subject: string; roles: string[]; auth_method: string };
-export type Health = { status: string };
+/** openapi-fetch 결과에서 data를 꺼내고, 실패면 ApiError를 던진다. */
+export async function unwrap<D>(p: Promise<{ data?: D; error?: unknown; response: Response }>): Promise<D> {
+  let r: { data?: D; error?: unknown; response: Response };
+  try {
+    r = await p;
+  } catch {
+    throw new ApiError(0, "network_error", "서버에 연결할 수 없습니다.");
+  }
+  if (!r.response.ok) throw toApiError(r.response.status, r.error);
+  return r.data as D;
+}
+
+export function errorMessage(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

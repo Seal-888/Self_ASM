@@ -1,0 +1,22 @@
+import type { components } from "./schema";
+
+type S = components["schemas"];
+export type Principal = S["PrincipalOut"];
+export type ScopeRule = S["ScopeRuleOut"];
+export type Target = S["TargetOut"];
+export type Scan = S["ScanOut"];
+export type ScanProgress = S["ScanProgress"];
+export type StageProgress = S["StageProgress"];
+export type ScanProgressMessage = S["ScanProgressMessage"];
+export type HostSummary = S["HostSummary"];
+export type HostDetail = S["HostDetail"];
+export type Service = S["ServiceOut"];
+export type WebEndpoint = S["WebEndpointOut"];
+export type Certificate = S["CertificateOut"];
+export type Finding = S["FindingOut"];
+export type Overview = S["Overview"];
+export type Change = S["ChangeOut"];
+export type ScanSettings = S["ScanSettingsOut"];
+export type ScanRates = S["ScanRates"];
+export type Profile = S["ScanIn"]["profile"];
+export type FindingStatus = S["FindingPatch"]["status"];
