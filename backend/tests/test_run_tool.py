@@ -54,3 +54,9 @@ def test_run_tool_cancel_kills_process():
     with pytest.raises(ToolCancelled):
         run_tool(["sleep", "30"], timeout_s=60, should_cancel=should_cancel)
     assert time.monotonic() - start < 5
+
+
+def test_run_tool_error_strips_ansi_colors():
+    with pytest.raises(ToolError) as e:
+        run_tool(["sh", "-c", "printf '[\\033[1;31mFTL\\033[0m] boom' >&2; exit 1"], timeout_s=5)
+    assert str(e.value) == "sh exited with 1: [FTL] boom"

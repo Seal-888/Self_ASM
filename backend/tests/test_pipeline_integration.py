@@ -114,6 +114,9 @@ def test_standard_profile_runs_nuclei(db, lab):
     assert len(naabu_ports) >= 1000  # top1000 ∪ quick
     nuclei_rules = {r for _, _, r, _ in findings(db) if r in {"weak-cipher-suites", "self-signed-ssl", "nginx-eol"}}
     assert nuclei_rules == {"weak-cipher-suites", "self-signed-ssl", "nginx-eol"}
+    # 매처별 결과(tls-1.0, tls-1.1)가 한 행으로 합쳐져 증거를 덮어쓰지 않아야 한다
+    assert db.scalar(select(func.count()).select_from(Finding).where(Finding.rule_id == "weak-cipher-suites")) == 2
+    assert outcome.stats["findings"] == count(db, Finding)  # 수집한 건수 == 저장된 행 수
 
 
 def test_stage_failure_is_isolated(db, lab):

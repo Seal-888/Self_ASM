@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import subprocess
 import time
 from abc import ABC, abstractmethod
@@ -184,8 +185,11 @@ def run_tool(args: list[str], *, timeout_s: int, stdin: str | None = None, shoul
                 raise ToolError(f"{args[0]} timed out after {timeout_s}s") from None
 
     if proc.returncode != 0:
-        raise ToolError(f"{args[0]} exited with {proc.returncode}: {err[-500:]}")
+        raise ToolError(f"{args[0]} exited with {proc.returncode}: {_ANSI.sub('', err)[-500:].strip()}")
     return out
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _kill(proc: subprocess.Popen[str]) -> None:

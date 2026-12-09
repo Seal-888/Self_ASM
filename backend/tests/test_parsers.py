@@ -85,8 +85,11 @@ def test_nuclei_real_output_drops_noise_info():
     assert {"self-signed-ssl", "weak-cipher-suites"} <= ids  # low
     assert "nginx-eol" in ids  # info이지만 eol 태그라 보관
     assert not ids & {"tech-detect", "waf-detect", "nginx-version", "http-missing-security-headers"}
-    weak = next(f for f in fs if f.rule_id == "weak-cipher-suites")
-    assert (str(weak.ip), weak.port, weak.severity, weak.source) == ("172.30.0.10", 443, "low", "nuclei")
+    weak = [f for f in fs if f.rule_id == "weak-cipher-suites"]
+    assert {(str(f.ip), f.port, f.severity, f.source) for f in weak} == {("172.30.0.10", 443, "low", "nuclei")}
+    # 매처별 결과(tls-1.0, tls-1.1)는 서로 다른 finding으로 남아야 한다 (실제 스캔에서 하나로 합쳐지던 버그)
+    assert sorted(f.title for f in weak) == ["Weak Cipher Suites Detection (tls-1.0)", "Weak Cipher Suites Detection (tls-1.1)"]
+    assert len({f.dedupe_key for f in weak}) == 2
 
 
 def test_nuclei_synthetic_panel_and_robustness():

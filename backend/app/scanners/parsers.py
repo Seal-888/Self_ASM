@@ -214,13 +214,16 @@ def parse_nuclei(text: str, *, keep_info_tags: set[str]) -> list[FindingInfo]:
             continue
         port = _port(obj.get("port")) or urlsplit(matched if "://" in matched else f"//{matched}").port
         template_id = str(obj.get("template-id") or "unknown")[:150]
+        matcher = _clip(obj.get("matcher-name"), 100)
+        title = _clip(info.get("name"), 280) or template_id
         out.append(
             FindingInfo(
                 ip=ip,
                 port=port,
                 source="nuclei",
                 rule_id=template_id,
-                title=_clip(info.get("name"), 300) or template_id,
+                # 한 템플릿이 매처별로 여러 결과를 낸다 (예: weak-cipher-suites의 tls-1.0, tls-1.1)
+                title=f"{title} ({matcher})" if matcher else title,
                 severity=severity,
                 evidence={
                     "matched_at": matched[:2000],
@@ -233,7 +236,7 @@ def parse_nuclei(text: str, *, keep_info_tags: set[str]) -> list[FindingInfo]:
                     if isinstance(info.get("reference"), list)
                     else [],
                 },
-                dedupe_key=matched[:500],
+                dedupe_key=f"{matched[:500]}|{matcher or ''}",
             )
         )
     return out
