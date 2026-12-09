@@ -113,6 +113,11 @@ def test_hosts_and_findings_after_scan(lab_api, db):
     assert api.get("/api/v1/findings", params={"ip": "172.30.0.12"}).json()["total"] == 1
     assert api.get("/api/v1/findings", params={"q": "TLS"}).json()["total"] >= 2
     assert api.get("/api/v1/findings", params={"q": "%"}).json()["total"] == 0  # LIKE 와일드카드 이스케이프
+    asc = api.get("/api/v1/findings", params={"sort": "severity", "order": "asc"}).json()["items"]
+    assert asc[0]["severity"] == "low" and asc[-1]["severity"] == "critical"
+    by_ip = [f["ip"] for f in api.get("/api/v1/findings", params={"sort": "ip", "order": "asc"}).json()["items"]]
+    assert by_ip == sorted(by_ip, key=lambda ip: tuple(int(x) for x in ip.split(".")))
+    assert api.get("/api/v1/findings", params={"sort": "bogus"}).status_code == 422
 
 
 def test_finding_status_change_audited_and_updates_risk(lab_api, db):

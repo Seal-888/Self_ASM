@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import DB, AppSettings, ClientIP, RedisDep
 from app.api.routes.targets import check_target
-from app.api.schemas import Page, ScanIn, ScanOut
+from app.api.schemas import Page, ScanIn, ScanOut, ScanProgress
 from app.core.config import get_settings
 from app.core.security import CurrentPrincipal, authenticate_token
 from app.db.session import _session_factory
@@ -33,7 +33,7 @@ def to_out(job: ScanJob, redis) -> ScanOut:
     if job.status in ACTIVE_STATUSES:
         live = progress.read_progress(redis, job.id)
         if live:
-            out.progress = live
+            out.progress = ScanProgress.model_validate(live)
         out.cancel_requested = progress.is_cancel_requested(redis, job.id)
     return out
 

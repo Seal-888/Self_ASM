@@ -19,7 +19,27 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(api_router)
     app.include_router(ws_router)
+    _document_ws_messages(app)
     return app
+
+
+def _document_ws_messages(app: FastAPI) -> None:
+    """WebSocket은 OpenAPI에 나오지 않으므로 메시지 스키마를 components에 추가해 프론트 타입 생성에 포함시킨다."""
+    from pydantic.json_schema import models_json_schema
+
+    from app.api.schemas import ScanProgressMessage
+
+    original = app.openapi
+
+    def openapi() -> dict:
+        if app.openapi_schema is None:
+            schema = original()
+            _, defs = models_json_schema([(ScanProgressMessage, "serialization")], ref_template="#/components/schemas/{model}")
+            schema["components"]["schemas"].update(defs["$defs"])
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 app = create_app()

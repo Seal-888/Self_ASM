@@ -118,6 +118,8 @@ def list_findings(
     ip: str | None = None,
     rule_id: str | None = None,
     q: str | None = Query(None, max_length=200, description="제목 검색 (부분 일치)"),
+    sort: Literal["severity", "last_seen", "first_seen", "ip"] = "severity",
+    order: Literal["asc", "desc"] = "desc",
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> dict:
@@ -137,7 +139,11 @@ def list_findings(
     if q:
         stmt = stmt.where(Finding.title.ilike(f"%{q.replace('%', r'\%').replace('_', r'\_')}%", escape="\\"))
     total = db.scalar(select(func.count()).select_from(stmt.with_only_columns(Finding.id).subquery()))
-    rows = db.execute(stmt.order_by(_SEV_RANK.desc(), Finding.last_seen.desc(), Finding.id.desc()).limit(limit).offset(offset)).all()
+    key = {"severity": _SEV_RANK, "last_seen": Finding.last_seen, "first_seen": Finding.first_seen, "ip": Host.ip}[sort]
+    primary = key.desc() if order == "desc" else key.asc()
+    rows = db.execute(
+        stmt.order_by(primary, _SEV_RANK.desc(), Finding.last_seen.desc(), Finding.id.desc()).limit(limit).offset(offset)
+    ).all()
     return {"items": [_finding_out(f, str(hip)) for f, hip in rows], "total": total, "limit": limit, "offset": offset}
 
 

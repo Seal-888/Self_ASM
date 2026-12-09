@@ -80,13 +80,38 @@ class ScanIn(BaseModel):
     profile: Profile = "standard"
 
 
+class StageProgress(BaseModel):
+    """단계별 상태. 단계에 따라 targets, open_ports, findings 같은 카운트와 error가 추가된다."""
+
+    model_config = ConfigDict(extra="allow")
+    status: Literal["pending", "running", "done", "skipped", "failed", "cancelled"]
+    error: str | None = None
+
+
+class ScanProgress(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    status: str | None = None
+    current_stage: str | None = None
+    percent: int = 0
+    stages: dict[str, StageProgress] = Field(default_factory=dict)
+    updated_at: str | None = None
+
+
+class ScanProgressMessage(BaseModel):
+    """WebSocket /api/v1/ws/scans/{id} 가 보내는 메시지 (문서화용으로 OpenAPI components에 포함)."""
+
+    scan_id: int
+    status: str
+    progress: ScanProgress
+
+
 class ScanOut(_ORM):
     id: int
     target_id: int
     target_value: str | None = None
     profile: str
     status: str
-    progress: dict[str, Any]
+    progress: ScanProgress
     stats: dict[str, Any]
     error: str | None
     requested_by: str | None
