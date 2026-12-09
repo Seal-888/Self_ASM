@@ -79,6 +79,14 @@ services:
     environment:
       <<: *backend-env
       NUCLEI_AUTO_UPDATE_TEMPLATES: ${NUCLEI_AUTO_UPDATE_TEMPLATES:-true}
+      # AWS 연동(Phase 4)은 worker만 자격 증명을 가진다. 값이 없으면 변수 자체가 넘어가지 않아
+      # boto3 기본 체인(EC2 인스턴스 프로파일 등)을 쓴다. 장기 키보다 인스턴스 프로파일을 권장 (D-041).
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+      AWS_ENDPOINT_URL:
+      AWS_STS_REGION: ${AWS_STS_REGION:-us-east-1}
+      PROWLER_TIMEOUT_S: ${PROWLER_TIMEOUT_S:-7200}
     volumes:
       - nuclei-templates:/home/asm/nuclei-templates
     # TCP connect 스캔(naabu -s c, nmap -sT)은 추가 권한이 필요 없다. SYN 스캔이 필요하면 docs/DECISIONS.md D-009 참고.

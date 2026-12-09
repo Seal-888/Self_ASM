@@ -4,6 +4,10 @@
 #   ./deploy/lab/gen-certs.sh
 #   docker compose -f docker-compose.yml -f deploy/lab/docker-compose.lab.yml up -d --build
 #   스코프 allow 172.30.0.0/24 등록 → 대상 172.30.0.0/28 → quick 스캔
+#
+# AWS 연동(Phase 4) 랩: 실제 AWS 대신 moto 서버(가짜 AWS API)를 쓴다 (D-048).
+#   docker compose ... exec worker python scripts/lab_seed_aws.py
+#   AWS 계정 등록: 123456789012 / arn:aws:iam::123456789012:role/asm-lab / ExternalId 아무 값 / us-east-1
 services:
   api:
     environment:
@@ -11,7 +15,18 @@ services:
   worker:
     environment:
       SCAN_ALLOW_PRIVATE: "true"
+      # 모든 AWS 호출(STS 포함, Prowler 포함)을 moto로 보낸다. 가짜 키다.
+      AWS_ENDPOINT_URL: http://moto:5000
+      AWS_ACCESS_KEY_ID: testing
+      AWS_SECRET_ACCESS_KEY: testing
+      AWS_DEFAULT_REGION: us-east-1
     networks: [backend, lab]
+    depends_on:
+      moto: { condition: service_started }
+
+  moto:
+    image: motoserver/moto:5.2.7
+    networks: [backend]
 
   lab-web:
     image: nginx:1.27-alpine
