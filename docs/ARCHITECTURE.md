@@ -40,8 +40,8 @@ flowchart LR
 |---|---|---|
 | frontend | React SPA 제공, `/api`를 api로 리버스 프록시, 보안 헤더 | 호스트 `127.0.0.1:8080`만 |
 | api | 입력 검증, 스코프 검사(1차), 잡 생성, 결과 조회, 인증 | 내부 |
-| worker | 스캔 파이프라인 실행, 스코프 재검사(2차), 결과 정규화와 저장 | 내부 (외부로 나가는 스캔 트래픽만) |
-| beat | 정기 스캔 스케줄링 (Phase 3) | 내부 |
+| worker | 스캔 파이프라인 실행, 스코프 재검사(2차), 결과 정규화와 저장, diff, PDF 리포트(WeasyPrint), Slack 알림 | 내부 (외부로 나가는 스캔 트래픽과 Slack 웹훅만) |
+| beat | 1분 tick: 정기 스캔(D-036), 멈춘 스캔 정리(D-032) | 내부 |
 | postgres | 자산, 결과, 이력 저장 | 내부 |
 | redis | Celery 브로커, 결과 백엔드, 스캔 진행률 | 내부 (requirepass) |
 
@@ -60,15 +60,21 @@ backend/
 │   ├── core/
 │   │   ├── config.py        # Settings (pydantic-settings). 약한 ADMIN_TOKEN이면 기동 실패
 │   │   ├── security.py      # get_current_principal, Principal, require_roles  ← 인증 단일 진입점
-│   │   └── scope.py         # 입력 검증 + allow/deny 판정 (API와 Worker가 공유)
+│   │   ├── scope.py         # 입력 검증 + allow/deny 판정 (API와 Worker가 공유)
+│   │   ├── risk.py          # 호스트 위험 점수 산식 (D-035)
+│   │   └── cron.py          # cron 파싱/검증/다음 실행 계산 (D-036)
 │   ├── api/
 │   │   ├── router.py        # /api/v1 라우터: 라우터 레벨 Depends(get_current_principal)
-│   │   ├── routes/          # health(공개), me, scope, targets, scans(+WS), assets(hosts, findings)
+│   │   ├── routes/          # health(공개), me, scope, targets(+schedule), scans(+WS, report), assets(hosts, findings), overview(changes), exports(CSV), settings
 │   │   ├── schemas.py       # 요청/응답 모델
 │   │   └── deps.py          # DB, Redis, 요청자 IP
 │   ├── db/                  # Base(naming convention), 세션
 │   ├── models/              # SQLAlchemy 모델 (inet/cidr, VARCHAR+CHECK enum)
-│   ├── services/audit.py    # 감사 로그 헬퍼
+│   ├── services/
+│   │   ├── audit.py         # 감사 로그 헬퍼
+│   │   ├── scan_requests.py # 스캔 요청 공통 로직 (API·scheduler 공유, D-037)
+│   │   └── notify.py        # Slack 웹훅 (D-040)
+│   ├── reports/             # 스캔 요약 리포트 HTML 렌더링, PDF 변환 (D-039)
 │   ├── scanners/
 │   │   ├── base.py          # Scanner ABC, ScanContext, StageResult, run_tool() (취소/타임아웃)
 │   │   ├── parsers.py       # 도구 출력 → 정규화 (순수 함수, fixture 테스트)
@@ -77,9 +83,12 @@ backend/
 │   ├── rules/               # 규칙 엔진(engine.py) + default.yaml
 │   └── worker/
 │       ├── celery_app.py    # 큐: scans / default
-│       ├── tasks.py         # asm.scan.run (잡 상태 관리)
-│       ├── pipeline.py      # 스코프 2차 검사 → 5단계 → 규칙 → 정리
-│       ├── persist.py       # upsert, 닫힌 포트, 위험 점수, 스냅샷
+│       ├── tasks.py         # asm.scan.run, scheduler.tick, report.generate, maintenance.*
+│       ├── pipeline.py      # 스코프 2차 검사 → 5단계 → 규칙 → 정리(diff, 위험 점수)
+│       ├── persist.py       # upsert, 닫힌 포트, 위험 점수, 스냅샷 v2
+│       ├── diff.py          # 직전 성공 스냅샷과 비교 → changes, 자동 해결 (D-034)
+│       ├── scheduler.py     # 정기 스캔 tick (D-036)
+│       ├── reaper.py        # 멈춘 스캔 정리 (D-032)
 │       ├── progress.py      # Redis 진행률, 취소 플래그
 │       └── dispatch.py      # API → Celery
 ├── migrations/              # Alembic
@@ -179,21 +188,28 @@ API는 `GET /api/v1/scans/{id}`와 WebSocket `/api/v1/ws/scans/{id}`로 이 값�
 | DELETE | `/api/v1/scope/{id}` | 삭제 |
 | GET/POST | `/api/v1/targets` | 대상 목록(페이지)/등록. 검증 실패는 422 `{code, message}` |
 | GET/DELETE | `/api/v1/targets/{id}` | 조회/삭제 (진행 중 스캔이 있으면 409) |
+| PUT | `/api/v1/targets/{id}/schedule` | 정기 스캔 `{enabled, cron, profile}` (D-036). 오류: `cron_required`, `invalid_cron`, `schedule_too_frequent` |
+| GET | `/api/v1/schedule/preview?cron=` | cron 검증 + 다음 실행 시각 |
 | GET/POST | `/api/v1/scans` | 스캔 목록/요청 `{target_id, profile}` → 202 |
 | GET | `/api/v1/scans/{id}` | 상태 + 실시간 진행률 |
 | POST | `/api/v1/scans/{id}/cancel` | 취소 |
 | WS | `/api/v1/ws/scans/{id}` | 진행률 스트림 (D-019 인증) |
+| GET | `/api/v1/scans/{id}/report.html` | 요약 리포트 HTML (즉시 렌더링, CSP sandbox) |
+| GET/POST | `/api/v1/scans/{id}/report` | PDF 상태(none/pending/ready/failed) / 다시 생성 (D-039) |
+| GET | `/api/v1/scans/{id}/report.pdf` | PDF 다운로드 |
 | GET | `/api/v1/hosts` | 필터: ip, cidr, min_risk, only_exposed / 정렬: risk, ip, last_seen |
 | GET | `/api/v1/hosts/{id}` | 서비스 → 웹/인증서, Finding |
 | GET | `/api/v1/findings` | 필터: severity[], status[], source[], host_id, ip, rule_id, q / 정렬: sort=severity\|last_seen\|first_seen\|ip, order=asc\|desc |
 | PATCH | `/api/v1/findings/{id}` | `{status: open|fixed|accepted, note}` |
 | GET | `/api/v1/overview` | 자산 수, 열린 포트, 심각도별 open finding, 최근 변화 5건, 위험 Top 10 |
-| GET | `/api/v1/changes` | 변화 목록 (scan_job_id, change_type[]) (D-026) |
+| GET | `/api/v1/changes` | 변화 목록. 필터: scan_job_id, target_id, change_type[], ip, severity[], include_baseline, since (D-034) |
+| GET | `/api/v1/export/findings.csv` | findings 목록과 같은 필터로 CSV (D-038) |
+| GET | `/api/v1/export/hosts.csv` | hosts 목록과 같은 필터로 CSV |
 | GET/PUT/DELETE | `/api/v1/settings/scan` | 스캔 속도 기본값 조회/저장/초기화 + 읽기 전용 정책 (D-027) |
 
 검증 실패 코드: `invalid_format`, `host_bits_set`, `range_too_large`, `non_public_range`, `scope_not_allowed`, `scope_denied`, `scope_too_broad`.
 
-### 4.7 프론트엔드 (Phase 2)
+### 4.7 프론트엔드 (Phase 2, 3)
 ```
 frontend/
   openapi.json            # backend/scripts/export_openapi.py 출력 (커밋, 테스트로 최신 여부 검사)
@@ -204,9 +220,11 @@ frontend/
   src/auth/               # AuthProvider 인터페이스 + TokenAuthProvider (OIDC 교체 지점, D-030)
   src/lib/severity.ts     # 심각도 색 단일 정의 (D-031)
   src/lib/target.ts       # 클라이언트 측 IP/CIDR 검증 (서버 규칙 미리보기)
+  src/lib/changes.ts      # 변화 유형 라벨/설명
+  src/lib/download.ts     # 인증 헤더로 파일 받기 (CSV, PDF, 리포트 HTML)
   src/components/ui.tsx   # 공통 UI: 로딩/빈 상태/오류(QueryView), 배지, 테이블, 모달
-  src/pages/              # Login, Overview, Targets, Scans(+상세), Assets(+상세), Findings, Settings
-  e2e/                    # Playwright: main-flow(스코프→대상→스캔→결과), screenshots
+  src/pages/              # Login, Overview, Targets(+정기 스캔), Scans(+상세, 리포트), Assets(+상세), Findings, Changes, Settings
+  e2e/                    # Playwright: main-flow(스코프→대상→스캔→결과), phase3(리포트·diff·Changes·정기 스캔·CSV), screenshots
 ```
 화면 스크린샷은 [docs/screenshots/](screenshots/)에 있다.
 
@@ -238,7 +256,12 @@ erDiagram
         text label
         text[] tags
         text owner "nullable (Phase 5)"
-        text schedule_cron "nullable (Phase 3)"
+        text schedule_cron "nullable"
+        bool schedule_enabled
+        text schedule_profile
+        timestamptz next_run_at "beat tick이 사용"
+        timestamptz last_scheduled_at
+        text last_schedule_error
         timestamptz created_at
     }
     scan_jobs {
@@ -320,8 +343,15 @@ erDiagram
     scan_snapshots {
         int id PK
         int scan_job_id FK
-        jsonb summary "호스트/포트/finding 집합"
+        jsonb summary "v2: ports_scanned, stages_ok, 포트/서비스/finding 집합"
         timestamptz created_at
+    }
+    scan_reports {
+        int scan_job_id PK "FK"
+        bytea pdf
+        enum status "pending|ready|failed"
+        text error
+        timestamptz generated_at
     }
     changes {
         int id PK
@@ -345,6 +375,7 @@ erDiagram
 
     targets ||--o{ scan_jobs : "scanned by"
     scan_jobs ||--|| scan_snapshots : produces
+    scan_jobs ||--o| scan_reports : "PDF" 
     scan_jobs ||--o{ changes : records
     hosts ||--o{ services : exposes
     services ||--o{ web_endpoints : serves
@@ -371,11 +402,12 @@ erDiagram
 | 3 | 인증 단일 dependency | `core/security.py::get_current_principal`, 라우터 레벨 강제 | **완료** (테스트 포함) |
 | 4 | 속도 제한 | naabu `-rate/-c`, httpx/nuclei `-rate-limit`, nuclei `-c`, 단계별 타임아웃 | **완료** |
 | 5 | nuclei 파괴적 템플릿 제외 | `-exclude-tags`에 intrusive/dos/fuzz가 빠지면 실행 거부 | **완료** |
-| 6 | 감사 로그 | scope.create/delete, target.create/delete, scan.create/cancel, finding.status, scan.targets_dropped | **완료** |
+| 6 | 감사 로그 | scope.create/delete, target.create/delete/schedule, scan.create(trigger)/cancel/schedule_skipped, finding.status, scan.targets_dropped, export.*, report.generate, notify.slack | **완료** |
 | 7 | 비밀값 관리 | `.env`(gitignore), `.env.example`, compose `${VAR:?}` | **완료** |
 | + | 네트워크 노출 최소화 | frontend만 `127.0.0.1` 바인딩, DB와 Redis는 호스트에 노출 안 함 | **완료** |
 | + | 컨테이너 권한 최소화 | 전부 non-root. worker는 `cap_drop: ALL` + `no-new-privileges` (connect 스캔, D-009) | **완료** |
 | + | 웹 보안 헤더 | nginx: CSP, X-Frame-Options, nosniff, Referrer-Policy | **완료** |
+| + | 내보내기/리포트/알림의 외부 문자열 | CSV 수식 주입 방지, 리포트 HTML 이스케이프 + CSP sandbox + sandbox iframe, Slack mrkdwn 이스케이프, 웹훅 URL은 hooks.slack.com만 (D-038~040) | **완료** |
 
 ---
 
@@ -386,6 +418,6 @@ erDiagram
 | **0** ✅ | 뼈대: 디렉토리, compose, 인증 dependency, Scanner 인터페이스, 문서 | `docker compose up` → `/healthz` 200, `/api/v1/me` 토큰 검증, React 로그인 |
 | **1** ✅ | 스캔 엔진과 API: 모델과 마이그레이션, scope/targets/scans/hosts/findings API, 5단계 스캐너와 파서, 규칙 엔진, 감사 로그, worker 이미지에 스캐너 설치(버전 고정과 SHA256 검증) | 테스트 대상 quick 스캔 결과 저장, 스코프 밖 요청 거부, 파서는 fixture로 테스트 |
 | **2** ✅ | 대시보드: Overview, Targets, Scans(실시간 진행률), Assets, Findings, Settings. OpenAPI 타입 생성 | Playwright E2E: 스코프 → 대상 → 스캔 → 결과 |
-| **3** | 변화 감지(diff), Changes 화면, 정기 스캔(beat), 위험 점수, CSV/PDF 내보내기, Slack 알림 | 두 번째 스캔에서 new_port, resolved가 기록됨 |
+| **3** ✅ | 변화 감지(diff), Changes 화면, 정기 스캔(beat), 위험 점수, CSV/PDF 내보내기, Slack 알림 | 두 번째 스캔에서 new_port, resolved가 기록됨 (E2E phase3) |
 | **4** | AWS 연동: AssumeRole(읽기 전용)로 EC2/EIP/ELB/CloudFront/APIGW/RDS/S3/SG/Route53 수집, IP와 리소스 매핑, SG 노출과 실제 스캔 결과 상관 분석, Prowler 통합 | 공인 IP가 리소스 ARN과 태그로 표시됨 |
 | **5** | 인증/인가 고도화: OIDC(Cognito 또는 Keycloak), RBAC(admin/operator/viewer), 팀별 스코프, 감사 로그 UI | 역할 × 엔드포인트 권한 매트릭스 테스트 통과 |

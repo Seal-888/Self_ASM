@@ -8,6 +8,11 @@ def test_examples_documented_in_decisions():
     assert host_score(["critical"], [6379]) == 71
     assert host_score(["medium", "low", "low"], [80, 443]) == 33
     assert host_score(["low"], [8080]) == 10
+    assert host_score([], [80, 443]) == 5
+    assert host_score(["high"], [22]) == 50  # 44 → High 바닥값
+    assert host_score(["low"] * 6, []) == 36  # 알려진 한계: Medium 하나(25)보다 높다
+    assert host_score(["medium"], []) == 25
+    assert host_score(["critical"] * 2 + ["high"] * 2, [3306, 6379, 22]) == 97
 
 
 def test_severity_floor_prevents_inversion():

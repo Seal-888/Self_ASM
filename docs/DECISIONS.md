@@ -155,6 +155,7 @@
   - `version_changed`: 서비스 제품이나 버전 변경
 - 같은 결과로 다시 스캔하면 변화가 기록되지 않는다(테스트로 고정).
 - `resolved_finding`(스캔에서 사라진 finding)은 "그 finding이 검사 범위 안이었나"를 판단해야 하므로 Phase 3로 남긴다.
+- **Phase 3에서 D-034로 대체됨.** 저장 시점 기록은 제거했다.
 
 ### D-027. 스캔 속도 기본값은 DB(app_settings)에 저장하고, 코드 상한으로 제한
 - Settings 화면에서 바꿀 수 있어야 해서 `.env`만으로는 부족하다. `app_settings` 테이블(key, JSONB)에 저장된 값이 있으면 그것을, 없으면 `.env` 값을 쓴다.
@@ -206,3 +207,109 @@
 - 테스트는 시작할 때 API로 랩 스코프와 대상을 지우므로 반복 실행할 수 있다.
 - `@playwright/test`는 샌드박스와 CI 이미지의 브라우저 버전에 맞춰 정확한 버전(1.63.0)으로 고정했다.
 - 스크린샷 프로젝트는 E2E 다음에 돌아 `docs/screenshots/`를 갱신한다.
+
+## Phase 3 (변화 추적, 정기 스캔, 위험 점수, 내보내기, 알림)
+
+### D-034. 변화는 스캔 종료 시 "직전 성공 스캔 스냅샷"과 diff해서 기록 (D-026 대체)
+- 저장 시점 기록(D-026)은 "검사하지 않은 것"과 "사라진 것"을 구분하지 못한다. 예: deep 스캔 뒤에 quick 스캔을 돌리면 quick이 보지 않은 포트가 닫힌 것처럼 보인다.
+- 그래서 파이프라인의 persist 단계가 이번 스캔의 **스냅샷 v2**(`scan_snapshots` 테이블)를 만들고, 같은 대상의 직전 `succeeded`/`partial` 스캔 스냅샷과 비교한다(`app/worker/diff.py`).
+  - 스냅샷 내용: 프로파일, `ports_scanned`(`all` 또는 포트 목록), `stages_ok`, `stage_errors`, 노출 호스트, 열린 포트, 서비스(제품/버전), finding(fingerprint → id·심각도·소스).
+  - `cancelled`/`failed` 스캔은 기준이 되지 않는다.
+- 기록 규칙:
+
+  | 유형 | 조건 |
+  |---|---|
+  | `new_host` | 직전 스냅샷에서 열린 포트가 없던 호스트에 열린 포트가 생김 ("새 노출 호스트") |
+  | `new_port` | 직전에 없던 `ip:port` |
+  | `closed_port` | 직전에 열려 있었고, **이번 스캔이 그 포트를 검사했고**(`ports_scanned`), naabu 단계가 성공했는데 안 보임 |
+  | `version_changed` | 양쪽 모두 버전 정보가 있고 제품/버전 문자열이 다름 |
+  | `new_finding` | 직전에 없던 fingerprint |
+  | `resolved_finding` | 직전에 있던 finding이 사라졌고, (a) 그 포트가 `closed_port`이거나(`reason=port_closed`) (b) 그 finding을 만든 단계(nuclei/tlsx/rules)가 이번에 정상 실행됨(`reason=not_detected`). rule finding은 단계 오류가 하나라도 있으면 해결로 보지 않는다(입력이 불완전할 수 있음). |
+
+- 첫 스캔이거나 직전 스냅샷이 옛 형식이면 현재 상태 전체를 `detail.baseline = true`로 기록한다. 화면에서는 "기준선"으로 표시하고 숨길 수 있다.
+- `resolved_finding`이 된 `open` finding은 자동으로 `fixed`가 되고 메모 "자동 해결: 스캔 #N에서 더 이상 발견되지 않음"이 붙는다. 다시 발견되면 기존 규칙대로 `open`으로 재오픈된다. `accepted`는 사용자의 결정이라 건드리지 않는다(변화 기록만 남는다).
+- 같은 결과로 재스캔하면 변화 0건(테스트 및 실제 스택에서 확인).
+
+### D-035. 호스트 위험 점수 산식
+`app/core/risk.py`. finding 상태 변경, 스캔 종료 때 재계산한다.
+
+```
+raw   = Σ (open finding 심각도 가중치) + min(30, Σ 열린 포트 노출 가중치)
+score = max( 바닥값(open finding 중 최고 심각도), round(100 × (1 − e^(−raw / 40))) )   → 0~100 정수
+```
+
+| 심각도 | 가중치 | 바닥값 |
+|---|---|---|
+| Critical | 40 | 70 |
+| High | 20 | 50 |
+| Medium | 8 | 25 |
+| Low | 3 | 5 |
+| Info | 0 | 0 |
+
+| 열린 포트 | 노출 가중치 |
+|---|---|
+| 민감 포트 (DB·캐시·원격관리·파일공유: 21, 23, 135, 139, 445, 1433, 1521, 2049, 2375/2376, 2379, 3306, 3389, 4369, 5432, 5601, 5900, 5984, 6379, 8086, 9042, 9200/9300, 11211, 15672, 27017/27018, 50070) | 10 |
+| 웹 포트 (80, 443, 8080, 8443) | 1 |
+| 그 밖의 포트 | 3 |
+
+- `open` finding만 센다. `fixed`, `accepted`는 점수에서 빠진다(위험 수용하면 점수가 내려간다).
+- **지수 정규화**를 쓴 이유: 단순 합을 100에서 자르면 위험한 호스트끼리 모두 100이 되어 순위가 사라진다. `1 − e^(−raw/40)`은 100에 점근하므로 큰 값끼리도 순서가 유지된다. raw 40(Critical 하나)이면 63, raw 80이면 86.
+- **바닥값**을 둔 이유: Low가 많이 쌓인 호스트가 Critical 하나 있는 호스트보다 높아지는 역전을 막는다. Critical이 하나라도 있으면 최소 70, High면 50.
+- 노출 가중치 상한(30)을 둔 이유: 포트가 많을 뿐인 웹 서버가 실제 취약점이 있는 호스트보다 위로 올라가지 않게 한다.
+- 예시 (테스트 `test_risk.py`로 고정):
+
+  | 상황 | raw | 점수 |
+  |---|---|---|
+  | 웹만 열림 (443) | 1 | 2 |
+  | 80, 443 | 2 | 5 |
+  | Low 1 + 8080 | 3+1 | 10 |
+  | Redis 노출 (6379), finding 없음 | 10 | 22 |
+  | Medium + Low + Low, 80/443 | 14+2 | 33 |
+  | High 1 + 22 | 20+3 | 44 → 바닥값 **50** |
+  | Critical 1 + 6379 | 40+10 | **71** |
+  | Low 6개, 포트 없음 | 18 | 36 |
+  | Critical 2 + High 2 + 3306, 6379, 22 | 120+23 | 97 |
+
+- 알려진 한계: Low 6개(36)가 Medium 1개(25)보다 높다. 의도된 동작(작은 문제가 많이 쌓인 것도 위험)으로 본다. Critical/High 역전만 바닥값으로 막는다.
+- 산식이 바뀌면 기존 점수가 맞지 않으므로, 워커가 시작할 때 `asm.maintenance.rescore_hosts`로 모든 호스트를 한 번 재계산한다(멱등).
+- 포트가 모두 닫힌 호스트는 이번 스캔 결과에 없지만 점수 재계산 대상에 포함한다(포트 닫힘·자동 해결된 호스트). 실제 스택 검증 중 발견해 고쳤다.
+
+### D-036. 정기 스캔: beat의 1분 tick + 대상별 `next_run_at`
+- Celery beat의 `beat_schedule`은 프로세스 시작 시 고정된다. 대상별 cron을 UI에서 켜고 끄려면 beat를 재시작하거나 DB 스케줄러(django-celery-beat, RedBeat 등) 의존성을 추가해야 한다.
+- 대신 beat는 `asm.scheduler.tick` 하나만 1분마다 보낸다. tick은 `schedule_enabled AND next_run_at <= now`인 대상을 `FOR UPDATE SKIP LOCKED`로 잡아 `next_run_at`을 다음 시각으로 옮기고 스캔을 만든다. 워커가 여러 개여도 중복 실행되지 않는다.
+- cron 파싱은 Celery에 포함된 `crontab_parser`를 쓴다(새 의존성 없음). 표준 5필드, 요일 0=일요일(7은 거부), 일·요일이 모두 지정되면 OR(표준 cron과 같음).
+- cron은 `SCHEDULE_TIMEZONE`(기본 UTC, `.env.example`은 Asia/Seoul) 기준으로 해석한다.
+- **1시간보다 잦은 식은 거부**한다(`schedule_too_frequent`). 보수적 스캔 원칙과 같은 이유이며, 다음 실행 몇 개의 최소 간격으로 검사한다.
+- 놓친 실행(beat 정지 등)은 따라잡지 않고 다음 시각부터 실행한다. 한꺼번에 몰아 스캔하지 않기 위해서다.
+- 스캔 요청은 수동 요청과 같은 코드(D-037)를 거친다. 스코프 밖이 됐거나 진행 중 스캔이 있으면 건너뛰고 `last_schedule_error`와 감사 로그(`scan.schedule_skipped`)를 남긴다. 요청자는 `system:scheduler`.
+- UI에서 켤 때 서버가 cron을 검증하고 스코프를 미리 확인한다. `GET /schedule/preview`로 다음 실행 시각을 보여준다.
+
+### D-037. 스캔 요청 로직을 서비스로 분리
+- 수동(API)과 정기(scheduler) 스캔이 같은 검사를 거쳐야 한다: 스코프 재확인, 대상 행 잠금, 진행 중 스캔 409, 감사 로그, 큐 등록 실패 시 503.
+- `app/services/scan_requests.py`의 `start_scan()`으로 옮기고 API와 scheduler가 함께 쓴다. 감사 로그에 `trigger: manual | schedule`을 남긴다.
+
+### D-038. CSV 내보내기
+- `GET /export/findings.csv`, `GET /export/hosts.csv`. 목록 화면과 **같은 필터 파라미터**를 받는다(필터 의존성을 공유). 화면의 "CSV 내보내기"는 현재 필터를 그대로 넘긴다.
+- **CSV injection 방지**: 값이 `= + - @ \t \r`로 시작하면 앞에 `'`를 붙인다. finding 제목, HTTP 제목, 배너처럼 스캔 대상 서버가 정할 수 있는 값이 들어가기 때문이다.
+- Excel에서 한글이 깨지지 않게 UTF-8 BOM을 붙인다. 최대 100,000행. 내보내기는 감사 로그(`export.findings`, `export.hosts`, 행 수)에 남긴다.
+- 브라우저는 `fetch`에 Authorization 헤더를 붙여 Blob으로 받는다. 토큰을 URL 쿼리에 넣지 않는다.
+
+### D-039. 스캔 요약 리포트: HTML → PDF는 worker 이미지의 WeasyPrint로 (사용자 승인)
+- 선택지: (a) WeasyPrint를 worker 이미지에, (b) 별도 Chromium/Gotenberg 서비스, (c) 브라우저 인쇄만. **(a)로 결정**(사용자 승인).
+  - 새 의존성: Python `weasyprint`(+ pydyf, tinycss2 등)와 시스템 패키지 `libpango-1.0-0`, `libpangoft2-1.0-0`, `libharfbuzz-subset0`, `fontconfig`, `fonts-nanum`(한글).
+  - API 이미지에는 넣지 않는다(`requirements-worker.txt`는 worker 전용). worker 이미지는 Ubuntu 24.04라 패키지를 그대로 쓸 수 있다.
+  - 이미지 빌드 시 `import weasyprint`와 NanumGothic 설치를 확인한다.
+- 흐름: 스캔이 `succeeded`/`partial`로 끝나면 worker가 HTML을 렌더링해 PDF로 바꾸고 `scan_reports`에 저장한다. 실패해도 스캔 결과에는 영향이 없고 `failed`와 오류가 기록된다.
+  API는 `GET /scans/{id}/report`(상태), `report.pdf`(다운로드), `report.html`(즉시 렌더링), `POST /scans/{id}/report`(다시 생성, 감사 로그)를 제공한다.
+- 리포트 HTML은 스캔 결과(외부 서버가 정한 문자열)를 담는다. 모든 값을 이스케이프하고, `report.html` 응답에 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox`를 붙인다.
+  대시보드는 이것을 `sandbox=""` iframe의 `srcdoc`으로만 보여준다(스크립트 차단, 별도 origin). blob URL로 새 탭에 열지 않는다(앱 origin을 물려받기 때문).
+- 리포트 내용: 스캔 정보, 요약 수치, 심각도별 finding 수, 직전 스캔 대비 변화, finding 목록(리포트 생성 시점 상태), 열린 포트/서비스.
+
+### D-040. Slack 알림 (선택 기능)
+- `SLACK_WEBHOOK_URL`이 있을 때만 켜진다. 스캔이 끝나고 `new_finding` 중 `NOTIFY_MIN_SEVERITY`(기본 high) 이상이 있으면 1건 보낸다. 같은 결과로 재스캔하면 새 finding이 없으므로 다시 보내지 않는다.
+- 기준선(첫 스캔)의 finding도 "새로 발견"이므로 알림 대상이다.
+- 웹훅 URL은 `https://hooks.slack.com/`으로 시작해야 한다(설정 검증과 전송 직전 두 번 확인). 임의 URL로의 SSRF 통로가 되지 않게 하기 위해서다.
+- 메시지의 finding 제목은 Slack mrkdwn 특수문자(`& < >`)를 이스케이프한다. 스캔 대상이 `<!channel>` 같은 문자열로 멘션을 유도하지 못하게 한다.
+- 전송 실패는 예외 종류만 로그에 남긴다(URL이 로그에 남지 않게). 전송은 표준 라이브러리 `urllib`로 하며(새 의존성 없음) 타임아웃 5초. 보낸 경우 감사 로그 `notify.slack`.
+- `PUBLIC_BASE_URL`이 있으면 메시지에 스캔 상세 링크를 넣는다.
+
