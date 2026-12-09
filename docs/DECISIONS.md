@@ -313,3 +313,75 @@ score = max( 바닥값(open finding 중 최고 심각도), round(100 × (1 − e
 - 전송 실패는 예외 종류만 로그에 남긴다(URL이 로그에 남지 않게). 전송은 표준 라이브러리 `urllib`로 하며(새 의존성 없음) 타임아웃 5초. 보낸 경우 감사 로그 `notify.slack`.
 - `PUBLIC_BASE_URL`이 있으면 메시지에 스캔 상세 링크를 넣는다.
 
+
+## Phase 4: AWS 계정 연동
+
+### D-041. 계정 등록과 AssumeRole (자격 증명은 worker에만)
+- 계정마다 `account_id`, AssumeRole 역할 ARN, ExternalId, 대상 리전을 등록한다. 역할 ARN의 계정 ID는 `account_id`와 같아야 하고, 리전은 형식 검사 후 정렬·중복 제거(최대 30개).
+- 장기 키를 저장하지 않는다. **worker**가 자기 기본 자격 증명(운영: EC2 인스턴스 프로파일)으로 대상 계정 역할을 `sts:AssumeRole`(+ ExternalId) 하고, 받은 임시 자격 증명은 메모리에서만 쓴다.
+  ExternalId는 confused deputy 방지용이며 비밀번호처럼 다룬다: API 응답은 앞 2자와 길이만(`external_id_hint`), 감사 로그에는 바뀌었다는 사실만 남긴다.
+- API 컨테이너에는 AWS 자격 증명을 넘기지 않는다(compose에서 worker에만 `AWS_*` 전달). 그래서 "연결 확인"도 worker 태스크(`asm.aws.verify`)로 하고, API는 결과를 최대 45초 기다린다.
+  확인은 AssumeRole → GetCallerIdentity → 계정 ID 비교. 역할 ARN이나 ExternalId를 바꾸면 `verified_at`을 지운다.
+- 대상 계정 권한: `docs/aws-iam-policy.json`(Describe/List/Get만). CloudFormation `deploy/aws/asm-readonly-role.yaml`이 같은 권한의 역할과 ExternalId 조건이 붙은 신뢰 정책을 만든다(두 파일이 같은지 테스트로 확인).
+  `apigateway:GET`은 `*`가 아니라 `/restapis`, `/apis` 경로로만 허용한다. `*`이면 API 키 값(`/apikeys?includeValues=true`)까지 읽을 수 있기 때문이다.
+- 새 의존성 `boto3`(사용자 승인): API·worker 공통 requirements. 테스트용 `moto`는 dev 전용(사용자 승인).
+- 컨테이너에서 EC2 인스턴스 프로파일을 쓰려면 IMDSv2 hop limit을 2 이상으로 해야 한다(`deploy/README.md`).
+
+### D-042. 수집 범위와 공인 IP의 성격
+- 리전별: EC2(공인 IPv4/IPv6가 있는 인스턴스만), EIP, Security Group, ELB/ALB/NLB(internet-facing만), RDS(`PubliclyAccessible`만), API Gateway(REST, HTTP). 글로벌: CloudFront, S3(정책 상태·버킷/계정 Public Access Block·태그), Route53(퍼블릭 존의 A/AAAA/CNAME).
+- 서비스·리전 단위(예: `ec2@ap-northeast-2`)로 오류를 격리한다. 한 단위가 실패해도 나머지는 저장하고 작업은 `partial`.
+- IP 구분(`aws_resource_ips.kind`):
+  - `dedicated`: EC2 공인 IP, EIP, NLB EIP. 계정에 고정된 IP라 자동 등록 대상(D-044).
+  - `dynamic`: ALB, Classic ELB, 퍼블릭 RDS. AWS가 바꿀 수 있는 IP라 DNS를 해석해(타임아웃 5초) 매핑만 한다.
+  - `dns_record`: Route53 레코드 값. 계정 소유가 아닐 수도 있어(외부 서비스를 가리키는 레코드) 매핑만 한다.
+  - CloudFront, API Gateway는 IP를 풀지 않는다. 여러 고객이 공유하는 AWS 엣지 IP라 스캔·매핑 대상이 아니다.
+- `dedicated`, `dynamic` IP는 `hosts` 행을 만들어 Assets에 바로 보이게 한다(스캔 전이라도). 사설 IP는 버린다(랩 모드 `SCAN_ALLOW_PRIVATE=true`일 때만 유지).
+
+### D-043. 사라진 리소스 처리
+- 최근 수집에서 보이지 않은 리소스는 `active=false`로 바꾸고 IP 매핑을 지운다. 단 **그 서비스·리전 수집이 성공했을 때만**이다. 권한 오류나 타임아웃 한 번으로 자산이 사라진 것처럼 보이지 않게 하기 위해서다.
+- 계정에서 리전을 뺀 경우는 그 리전의 리소스를 비활성화한다.
+- 행은 지우지 않는다(이력, Prowler finding이 참조).
+
+### D-044. 전용 IP 자동 등록 (계정별 옵션, 기본 꺼짐)
+- `dedicated` IP만 대상으로 한다(사용자 결정: "고정·전용 IP만"). ALB·RDS는 IP가 바뀌므로, CloudFront·API Gateway는 공유 IP이므로 제외.
+- 등록: IP가 스코프 밖이면 `/32`(IPv6 `/128`) allow 규칙을 만들고, 대상이 없으면 대상(태그 `aws`, 계정 ID, 라벨=리소스 이름)을 만든다. 둘 다 `managed_by = "aws:<계정 등록 id>"`.
+  - 사람이 만든 deny가 있으면 등록하지 않는다(deny 우선). 이미 사람이 만든 allow가 덮으면 규칙은 추가하지 않고 대상만 만든다.
+  - 범위 정책(사설 대역 등) 위반 IP는 건너뛴다. 정기 스캔은 자동으로 켜지 않는다.
+- **해제가 핵심**: 반납한 EIP는 다른 AWS 고객에게 재할당될 수 있다. 남겨 두면 남의 자산을 스캔하게 된다.
+  - 수집에서 IP가 사라지면 자동 allow 규칙을 지운다. 단 그 계정의 모든 리전에서 `ec2`, `elbv2` 수집이 성공했을 때만(부분 실패면 보류하고 `stats.auto_register.skipped`에 이유를 남김).
+  - 대상은 스캔 이력 때문에 지우지 않고 정기 스캔을 끄고 `last_schedule_error`에 이유를 남긴다. 스코프가 없으므로 새 스캔은 어차피 거부된다.
+  - 옵션을 끄면 즉시 모두 해제한다. 계정을 삭제해도 해제한다.
+- 모든 생성·해제는 감사 로그에 남는다(행위자 `system:aws-collector`, `managed_by`, 이유).
+
+### D-045. Security Group × 스캔 결과 상관 분석
+- 호스트 IP에 매핑된 활성 리소스(`dedicated`, `dynamic`)의 SG에서 **인터넷 전체(0.0.0.0/0, ::/0)에 열린 TCP(또는 전체 프로토콜) 인바운드 규칙**을 구한다. 특정 CIDR, prefix list, 다른 SG 출처는 "인터넷 개방"으로 보지 않는다.
+- 판정(포트별, source=`aws`):
+  - **확인된 노출** `aws-sg-exposure-confirmed`: SG가 열었고 스캔에서도 열림. 심각도: 민감 포트(DB, 원격 접속 등, `app/core/risk.py`) high, 웹 포트 info(대개 의도된 공개), 그 외 medium.
+    같은 ip:port의 기존 finding(rule, nuclei, tlsx)은 **심각도를 한 단계 올린다**. 원래 값은 `evidence.aws_exposure.original_severity`에 두고 항상 그 값에서 계산하므로 반복 실행해도 계속 오르지 않고, 노출이 사라지면 원래대로 돌아간다.
+  - **잠재 노출** `aws-sg-exposure-potential`: SG는 열었는데 스캔에서 열린 것을 보지 못함(`scan_state`: closed 또는 unverified). 민감 포트 medium, 그 외 low.
+  - 한 규칙이 16개보다 많은 포트를 열면(전체 트래픽 포함) 포트별이 아니라 규칙당 1건 `aws-sg-wide-open`(medium, 범위 안에서 스캔으로 열린 포트 목록 포함). 범위 안의 열린 포트는 확인된 노출로도 기록한다.
+- 더 이상 해당하지 않는 aws finding은 `fixed`로 바꾸고 메모를 남긴다.
+- 실행 시점: 스캔 파이프라인의 위험 점수 계산 직전(스캔한 호스트), AWS 수집 직후(수집으로 바뀐 호스트). 상관 분석 결과도 위험 점수에 반영된다.
+- 호스트 상세 API는 같은 계산으로 포트별 판정(`aws_exposures`)을 돌려준다.
+
+### D-046. findings: 호스트 없는 finding 허용
+- Prowler 결과는 IP가 아니라 리소스(S3 버킷, IAM, 계정 설정 등) 단위다. `findings.host_id`를 nullable로 바꾸고 `resource_id`(→ `aws_resources`)를 추가했다. CHECK: 둘 중 하나는 있어야 한다.
+- 목록·내보내기·상세는 호스트를 outer join 한다. API의 `FindingOut.ip`는 nullable이고, 리소스 요약(`resource`: 계정, 리전, 유형, 이름, ARN, 태그)을 함께 준다.
+- 위험 점수는 호스트 기준이므로 호스트 없는 finding은 점수에 들어가지 않는다.
+- `source`에 `aws` 추가(`prowler`는 Phase 0부터 예약).
+
+### D-047. Prowler (선택, 계정별 opt-in, 기본 꺼짐)
+- worker 이미지의 **별도 venv**(`/opt/prowler`)에 Prowler 5.54.0을 설치한다(사용자 승인). 앱과 의존성 버전(boto3 등)이 충돌하지 않게 하기 위해서다. 버전은 `requirements-prowler.txt`로 고정.
+  - 크기: 설치 직후 약 1.4GB. AWS 점검에 쓰지 않는 다른 클라우드 SDK(Azure, M365, GCP, OCI, Cloudflare, Huawei, StackIT, Scaleway, OpenStack, Okta, Linode)와 대시보드(dash, plotly)를 지워 줄인다. 실측: Prowler venv 476MB, worker 이미지 전체 1.74GB (이 venv가 가장 크다). kubernetes, alibabacloud는 Prowler가 시작할 때 import하므로 지우지 않는다.
+- 실행: `run_tool`(리스트 인자, shell=False, 타임아웃 `PROWLER_TIMEOUT_S` 기본 2시간, 취소 확인)로 `prowler aws --role … --external-id … --filter-region … --status FAIL --output-formats json-ocsf`. Prowler가 AssumeRole을 직접 하고 자격 증명을 갱신한다.
+  Prowler 프로세스에는 `AWS_*`, PATH, 프록시·CA 같은 최소 환경 변수만 넘긴다(ADMIN_TOKEN, DATABASE_URL 등 worker 비밀값 제외).
+  scans 큐에서 돈다(오래 걸리므로 default 큐의 짧은 작업을 막지 않게).
+- 결과: FAIL만 `findings(source=prowler)`로 저장. `resource_id`는 ARN으로 `aws_resources`를 찾고, 수집기가 모르는 ARN(IAM, CloudTrail 등)은 `details.stub=true`인 행을 만든다. 리소스가 호스트 하나에만 매핑되면 `host_id`도 채운다(위험 점수에 반영).
+  fingerprint = sha256("prowler|check|arn|region"). 다음 실행에서 안 보이는 open finding은 `fixed`로 바꾼다. **실행이 실패하면(타임아웃, 권한 오류) 기존 결과를 건드리지 않는다.**
+- 대상 역할에 `SecurityAudit`, `ViewOnlyAccess`가 필요하다(CloudFormation `EnableProwler=true`). 수집용 최소 권한 역할과는 권한 범위가 다르므로 계정별로 켠다.
+
+### D-048. AWS 연동 검증: moto 서버 랩
+- 실제 AWS 계정 없이 끝까지 확인하려고 랩 compose에 `motoserver/moto:5.2.7`(가짜 AWS API)을 추가했다. 랩 worker는 `AWS_ENDPOINT_URL=http://moto:5000`과 가짜 키를 쓴다(STS, 수집, Prowler 모두 moto로 감).
+- `scripts/lab_seed_aws.py`가 EC2 + EIP `172.30.0.12`(랩 Redis 컨테이너 IP) + SG(6379, 22를 0.0.0.0/0에 개방)를 만든다. 스캔하면 6379는 "확인된 노출", 22는 "잠재 노출"이 된다.
+  스크립트는 `AWS_ENDPOINT_URL`이 `http://moto`로 시작하지 않으면 실행을 거부한다(실제 AWS에 리소스를 만들지 않게). 인스턴스는 자동 공인 IP를 끈 서브넷에 띄운다(moto가 임의로 주는 공인 IP가 실제 인터넷 주소일 수 있어서).
+- 한계: moto는 실제 AWS의 권한 오류, 페이지 크기, 스로틀링, 일부 응답 필드를 완전히 재현하지 않는다. **실제 AWS 계정에서는 아직 돌려보지 않았다.**

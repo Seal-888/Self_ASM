@@ -34,14 +34,15 @@ flowchart LR
     W --> PG
     W -->|진행률 기록| R
     W -->|naabu / nmap / httpx / tlsx / nuclei| INET((대상 IP<br/>인터넷))
+    W -->|AssumeRole 읽기 전용<br/>Describe/List, Prowler| AWS((대상 AWS 계정))
 ```
 
 | 서비스 | 역할 | 노출 |
 |---|---|---|
 | frontend | React SPA 제공, `/api`를 api로 리버스 프록시, 보안 헤더 | 호스트 `127.0.0.1:8080`만 |
 | api | 입력 검증, 스코프 검사(1차), 잡 생성, 결과 조회, 인증 | 내부 |
-| worker | 스캔 파이프라인 실행, 스코프 재검사(2차), 결과 정규화와 저장, diff, PDF 리포트(WeasyPrint), Slack 알림 | 내부 (외부로 나가는 스캔 트래픽과 Slack 웹훅만) |
-| beat | 1분 tick: 정기 스캔(D-036), 멈춘 스캔 정리(D-032) | 내부 |
+| worker | 스캔 파이프라인 실행, 스코프 재검사(2차), 결과 정규화와 저장, diff, PDF 리포트(WeasyPrint), Slack 알림, AWS 수집·상관 분석·Prowler(Phase 4). **AWS 자격 증명은 worker에만** | 내부 (외부로 나가는 스캔 트래픽, Slack 웹훅, AWS API만) |
+| beat | 1분 tick: 정기 스캔(D-036), AWS 정기 수집, 멈춘 스캔·AWS 작업 정리(D-032) | 내부 |
 | postgres | 자산, 결과, 이력 저장 | 내부 |
 | redis | Celery 브로커, 결과 백엔드, 스캔 진행률 | 내부 (requirepass) |
 
@@ -73,7 +74,15 @@ backend/
 │   ├── services/
 │   │   ├── audit.py         # 감사 로그 헬퍼
 │   │   ├── scan_requests.py # 스캔 요청 공통 로직 (API·scheduler 공유, D-037)
-│   │   └── notify.py        # Slack 웹훅 (D-040)
+│   │   ├── notify.py        # Slack 웹훅 (D-040)
+│   │   └── aws_refs.py      # 호스트·finding 응답에 붙일 AWS 리소스 요약
+│   ├── aws/                 # Phase 4 (D-041~047)
+│   │   ├── session.py       # 입력 검증, AssumeRole(ExternalId), GetCallerIdentity
+│   │   ├── collector.py     # boto3 수집기 (서비스·리전 단위 오류 격리)
+│   │   ├── store.py         # 저장·IP 매핑·비활성화·자동 등록/해제
+│   │   ├── correlate.py     # SG 인터넷 개방 × 스캔 결과 → 확인된/잠재 노출, 심각도 상향
+│   │   ├── prowler.py       # Prowler 실행(별도 venv)·OCSF 파싱·저장
+│   │   └── jobs.py          # 작업 생성·실행·정기 수집·멈춘 작업 정리
 │   ├── reports/             # 스캔 요약 리포트 HTML 렌더링, PDF 변환 (D-039)
 │   ├── scanners/
 │   │   ├── base.py          # Scanner ABC, ScanContext, StageResult, run_tool() (취소/타임아웃)
@@ -83,7 +92,7 @@ backend/
 │   ├── rules/               # 규칙 엔진(engine.py) + default.yaml
 │   └── worker/
 │       ├── celery_app.py    # 큐: scans / default
-│       ├── tasks.py         # asm.scan.run, scheduler.tick, report.generate, maintenance.*
+│       ├── tasks.py         # asm.scan.run, scheduler.tick, report.generate, maintenance.*, asm.aws.collect/prowler/verify
 │       ├── pipeline.py      # 스코프 2차 검사 → 5단계 → 규칙 → 정리(diff, 위험 점수)
 │       ├── persist.py       # upsert, 닫힌 포트, 위험 점수, 스냅샷 v2
 │       ├── diff.py          # 직전 성공 스냅샷과 비교 → changes, 자동 해결 (D-034)
@@ -197,15 +206,22 @@ API는 `GET /api/v1/scans/{id}`와 WebSocket `/api/v1/ws/scans/{id}`로 이 값�
 | GET | `/api/v1/scans/{id}/report.html` | 요약 리포트 HTML (즉시 렌더링, CSP sandbox) |
 | GET/POST | `/api/v1/scans/{id}/report` | PDF 상태(none/pending/ready/failed) / 다시 생성 (D-039) |
 | GET | `/api/v1/scans/{id}/report.pdf` | PDF 다운로드 |
-| GET | `/api/v1/hosts` | 필터: ip, cidr, min_risk, only_exposed / 정렬: risk, ip, last_seen |
-| GET | `/api/v1/hosts/{id}` | 서비스 → 웹/인증서, Finding |
-| GET | `/api/v1/findings` | 필터: severity[], status[], source[], host_id, ip, rule_id, q / 정렬: sort=severity\|last_seen\|first_seen\|ip, order=asc\|desc |
+| GET | `/api/v1/hosts` | 필터: ip, cidr, min_risk, only_exposed, aws(true/false), aws_account_pk, aws_type / 정렬: risk, ip, last_seen. 항목마다 `aws`(연결된 리소스 요약) |
+| GET | `/api/v1/hosts/{id}` | 서비스 → 웹/인증서, Finding, AWS 리소스, `aws_exposures`(SG × 스캔 판정) |
+| GET | `/api/v1/findings` | 필터: severity[], status[], source[], host_id, ip, rule_id, q, resource_id, aws_account_pk / 정렬: sort=severity\|last_seen\|first_seen\|ip, order=asc\|desc. 호스트 없는 finding(Prowler)은 `ip: null` + `resource` |
 | PATCH | `/api/v1/findings/{id}` | `{status: open|fixed|accepted, note}` |
 | GET | `/api/v1/overview` | 자산 수, 열린 포트, 심각도별 open finding, 최근 변화 5건, 위험 Top 10 |
 | GET | `/api/v1/changes` | 변화 목록. 필터: scan_job_id, target_id, change_type[], ip, severity[], include_baseline, since (D-034) |
 | GET | `/api/v1/export/findings.csv` | findings 목록과 같은 필터로 CSV (D-038) |
 | GET | `/api/v1/export/hosts.csv` | hosts 목록과 같은 필터로 CSV |
 | GET/PUT/DELETE | `/api/v1/settings/scan` | 스캔 속도 기본값 조회/저장/초기화 + 읽기 전용 정책 (D-027) |
+| GET/POST | `/api/v1/aws/accounts` | AWS 계정 목록/등록 `{account_id, name, role_arn, external_id, regions, auto_register, prowler_enabled}`. ExternalId는 응답에서 가림 (D-041) |
+| GET/PATCH/DELETE | `/api/v1/aws/accounts/{id}` | 조회/수정/삭제 (삭제·자동 등록 끄기 시 자동 스코프 해제, D-044) |
+| POST | `/api/v1/aws/accounts/{id}/verify` | worker가 AssumeRole → GetCallerIdentity (동기, 최대 45초) |
+| POST | `/api/v1/aws/accounts/{id}/collect`, `/prowler` | 수집 / Prowler 실행 → 202. 진행 중이면 409 `aws_job_active`, Prowler 꺼짐 409 `prowler_disabled` |
+| PUT | `/api/v1/aws/accounts/{id}/schedule` | 정기 수집 `{enabled, cron}` (Prowler가 켜진 계정은 Prowler도) |
+| GET | `/api/v1/aws/jobs`, `/aws/jobs/{id}` | 작업 이력 (stats: 유형별 리소스 수, 신규/사라짐, 단위별 오류, 자동 등록 결과) |
+| GET | `/api/v1/aws/resources` | 필터: account_pk, resource_type[], region, public, include_inactive, q |
 
 검증 실패 코드: `invalid_format`, `host_bits_set`, `range_too_large`, `non_public_range`, `scope_not_allowed`, `scope_denied`, `scope_too_broad`.
 
@@ -223,8 +239,9 @@ frontend/
   src/lib/changes.ts      # 변화 유형 라벨/설명
   src/lib/download.ts     # 인증 헤더로 파일 받기 (CSV, PDF, 리포트 HTML)
   src/components/ui.tsx   # 공통 UI: 로딩/빈 상태/오류(QueryView), 배지, 테이블, 모달
-  src/pages/              # Login, Overview, Targets(+정기 스캔), Scans(+상세, 리포트), Assets(+상세), Findings, Changes, Settings
-  e2e/                    # Playwright: main-flow(스코프→대상→스캔→결과), phase3(리포트·diff·Changes·정기 스캔·CSV), screenshots
+  src/components/aws.tsx  # AWS 리소스 배지, IP 구분, 태그
+  src/pages/              # Login, Overview, Targets(+정기 스캔), Scans(+상세, 리포트), Assets(+상세, AWS 카드), Findings, Changes, AWS(계정·작업·리소스), Settings
+  e2e/                    # Playwright: main-flow(스코프→대상→스캔→결과), phase3(리포트·diff·Changes·정기 스캔·CSV), phase4(AWS: moto), screenshots
 ```
 화면 스크린샷은 [docs/screenshots/](screenshots/)에 있다.
 
@@ -235,6 +252,9 @@ frontend/
 - 172.30.0.12: 인증 없는 Redis
 
 이 랩으로 실제 도구를 써서 파이프라인 전체를 검증한다. 테스트 fixture도 이 랩에서 받은 실제 출력이다.
+
+Phase 4: 랩 compose에 moto 서버(가짜 AWS API)가 있다. `scripts/lab_seed_aws.py`가 EIP 172.30.0.12(위 Redis) + SG(6379, 22 인터넷 개방)를 만들어,
+수집 → 매핑 → 확인된 노출(6379)/잠재 노출(22) → Prowler까지 실제 AWS 없이 확인한다 (D-048).
 
 ---
 
@@ -327,9 +347,10 @@ erDiagram
     }
     findings {
         int id PK
-        int host_id FK
+        int host_id FK "nullable (D-046)"
+        int resource_id FK "nullable, aws_resources"
         int service_id FK "nullable"
-        enum source "rule|nuclei|tlsx|prowler"
+        enum source "rule|nuclei|tlsx|prowler|aws"
         text rule_id
         text title
         enum severity "critical|high|medium|low|info"
@@ -382,7 +403,19 @@ erDiagram
     services ||--o{ certificates : presents
     hosts ||--o{ findings : has
     services ||--o{ findings : "has (optional)"
+    aws_accounts ||--o{ aws_jobs : runs
+    aws_accounts ||--o{ aws_resources : owns
+    aws_resources ||--o{ aws_resource_ips : "public IPs"
+    aws_resources ||--o{ findings : "has (prowler)"
+    aws_resource_ips }o..o| hosts : "ip = ip"
 ```
+
+**AWS 테이블 (Phase 4)**
+- `aws_accounts`: account_id(UNIQUE), role_arn, external_id(응답에서 가림), regions[], auto_register, prowler_enabled, 정기 수집(cron, next_run_at), verified_at, last_collected_at
+- `aws_jobs`: kind(collect\|prowler), status(queued\|running\|succeeded\|partial\|failed), trigger, stats(JSONB), error
+- `aws_resources`: arn(UNIQUE), resource_type, region("global"), name, tags(JSONB), security_groups[], public, details(JSONB: SG 규칙, S3 공개 상태 등), active, first_seen/last_seen
+- `aws_resource_ips`: (resource_id, ip) UNIQUE, ip(inet, index), kind(dedicated\|dynamic\|dns_record). hosts와는 IP 값으로 연결(FK 아님)
+- `scope_rules.managed_by`, `targets.managed_by`: 자동 등록한 행 표시(`aws:<계정 id>`, D-044)
 
 **설계 포인트**
 - `hosts.ip`(UNIQUE), `services(host_id, port, protocol)`(UNIQUE), `findings.fingerprint`(UNIQUE)를 키로 **upsert**한다.
@@ -402,11 +435,12 @@ erDiagram
 | 3 | 인증 단일 dependency | `core/security.py::get_current_principal`, 라우터 레벨 강제 | **완료** (테스트 포함) |
 | 4 | 속도 제한 | naabu `-rate/-c`, httpx/nuclei `-rate-limit`, nuclei `-c`, 단계별 타임아웃 | **완료** |
 | 5 | nuclei 파괴적 템플릿 제외 | `-exclude-tags`에 intrusive/dos/fuzz가 빠지면 실행 거부 | **완료** |
-| 6 | 감사 로그 | scope.create/delete, target.create/delete/schedule, scan.create(trigger)/cancel/schedule_skipped, finding.status, scan.targets_dropped, export.*, report.generate, notify.slack | **완료** |
+| 6 | 감사 로그 | scope.create/delete, target.create/delete/schedule, scan.create(trigger)/cancel/schedule_skipped, finding.status, scan.targets_dropped, export.*, report.generate, notify.slack, aws.account.*, aws.collect/prowler, aws.job_reaped, 자동 등록 scope/target 생성·해제 | **완료** |
 | 7 | 비밀값 관리 | `.env`(gitignore), `.env.example`, compose `${VAR:?}` | **완료** |
 | + | 네트워크 노출 최소화 | frontend만 `127.0.0.1` 바인딩, DB와 Redis는 호스트에 노출 안 함 | **완료** |
 | + | 컨테이너 권한 최소화 | 전부 non-root. worker는 `cap_drop: ALL` + `no-new-privileges` (connect 스캔, D-009) | **완료** |
 | + | 웹 보안 헤더 | nginx: CSP, X-Frame-Options, nosniff, Referrer-Policy | **완료** |
+| + | AWS 최소 권한 | 읽기 전용 역할 + ExternalId, 임시 자격 증명 미저장, API에는 AWS 자격 증명 없음, apigateway:GET 경로 제한, Prowler 프로세스에 앱 비밀값 미전달, 반납 EIP 자동 스코프 해제 (D-041, D-044, D-047) | **완료** (실제 AWS 미검증, moto로만 확인) |
 | + | 내보내기/리포트/알림의 외부 문자열 | CSV 수식 주입 방지, 리포트 HTML 이스케이프 + CSP sandbox + sandbox iframe, Slack mrkdwn 이스케이프, 웹훅 URL은 hooks.slack.com만 (D-038~040) | **완료** |
 
 ---
@@ -419,5 +453,5 @@ erDiagram
 | **1** ✅ | 스캔 엔진과 API: 모델과 마이그레이션, scope/targets/scans/hosts/findings API, 5단계 스캐너와 파서, 규칙 엔진, 감사 로그, worker 이미지에 스캐너 설치(버전 고정과 SHA256 검증) | 테스트 대상 quick 스캔 결과 저장, 스코프 밖 요청 거부, 파서는 fixture로 테스트 |
 | **2** ✅ | 대시보드: Overview, Targets, Scans(실시간 진행률), Assets, Findings, Settings. OpenAPI 타입 생성 | Playwright E2E: 스코프 → 대상 → 스캔 → 결과 |
 | **3** ✅ | 변화 감지(diff), Changes 화면, 정기 스캔(beat), 위험 점수, CSV/PDF 내보내기, Slack 알림 | 두 번째 스캔에서 new_port, resolved가 기록됨 (E2E phase3) |
-| **4** | AWS 연동: AssumeRole(읽기 전용)로 EC2/EIP/ELB/CloudFront/APIGW/RDS/S3/SG/Route53 수집, IP와 리소스 매핑, SG 노출과 실제 스캔 결과 상관 분석, Prowler 통합 | 공인 IP가 리소스 ARN과 태그로 표시됨 |
+| **4** ✅ | AWS 연동: AssumeRole(읽기 전용)로 EC2/EIP/ELB/CloudFront/APIGW/RDS/S3/SG/Route53 수집, IP와 리소스 매핑, SG 노출과 실제 스캔 결과 상관 분석, Prowler 통합 | 공인 IP가 리소스 ARN과 태그로 표시됨 (E2E phase4, moto 랩) |
 | **5** | 인증/인가 고도화: OIDC(Cognito 또는 Keycloak), RBAC(admin/operator/viewer), 팀별 스코프, 감사 로그 UI | 역할 × 엔드포인트 권한 매트릭스 테스트 통과 |
