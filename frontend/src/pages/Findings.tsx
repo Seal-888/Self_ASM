@@ -26,10 +26,11 @@ import {
 import { exportQuery } from "../lib/download";
 import { fmtDate, fmtRelative } from "../lib/format";
 import { SEVERITIES, SEVERITY_COLOR, SEVERITY_LABEL } from "../lib/severity";
+import { ResourceRef } from "../components/aws";
 import { Link, useSearchParams } from "../router";
 
 const STATUSES: FindingStatus[] = ["open", "fixed", "accepted"];
-const SOURCES = ["rule", "nuclei", "tlsx"];
+const SOURCES = ["rule", "nuclei", "tlsx", "aws", "prowler"];
 type SortKey = "severity" | "last_seen" | "first_seen" | "ip";
 
 function Filters() {
@@ -179,11 +180,24 @@ function FindingModal({ finding, onClose }: { finding: Finding; onClose: () => v
           </dd>
           <dt className="text-slate-500">호스트</dt>
           <dd className="font-mono">
-            <Link to={`/assets/${finding.host_id}`} className="text-sky-300 hover:underline">
-              {finding.ip}
-              {finding.port ? `:${finding.port}` : ""}
-            </Link>
+            {finding.host_id != null ? (
+              <Link to={`/assets/${finding.host_id}`} className="text-sky-300 hover:underline">
+                {finding.ip}
+                {finding.port ? `:${finding.port}` : ""}
+              </Link>
+            ) : (
+              <span className="font-sans text-slate-500">— (AWS 리소스 점검 결과)</span>
+            )}
           </dd>
+          {finding.resource && (
+            <>
+              <dt className="text-slate-500">AWS 리소스</dt>
+              <dd>
+                <ResourceRef resource={finding.resource} />
+                <div className="mt-1 break-all font-mono text-[11px] text-slate-500">{finding.resource.arn}</div>
+              </dd>
+            </>
+          )}
           <dt className="text-slate-500">규칙 / 소스</dt>
           <dd className="font-mono text-xs">
             {finding.rule_id} · {finding.source}
@@ -315,8 +329,15 @@ export default function Findings() {
                         {f.status_note && <div className="mt-1 text-xs italic text-slate-400">“{f.status_note}”</div>}
                       </td>
                       <td className={`${td} font-mono`}>
-                        {f.ip}
-                        {f.port ? `:${f.port}` : ""}
+                        {f.ip ? (
+                          <>
+                            {f.ip}
+                            {f.port ? `:${f.port}` : ""}
+                          </>
+                        ) : (
+                          !f.resource && <span className="text-slate-500">—</span>
+                        )}
+                        {f.resource && <ResourceRef resource={f.resource} className={cx("max-w-[16rem] font-sans", f.ip && "mt-1")} />}
                       </td>
                       <td className={td}>{f.source}</td>
                       <td className={td}>

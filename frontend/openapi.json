@@ -1,6 +1,765 @@
 {
   "components": {
     "schemas": {
+      "AwsAccountIn": {
+        "properties": {
+          "account_id": {
+            "examples": [
+              "123456789012"
+            ],
+            "maxLength": 12,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "auto_register": {
+            "default": false,
+            "title": "Auto Register",
+            "type": "boolean"
+          },
+          "external_id": {
+            "maxLength": 1224,
+            "title": "External Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "prowler_enabled": {
+            "default": false,
+            "title": "Prowler Enabled",
+            "type": "boolean"
+          },
+          "regions": {
+            "examples": [
+              [
+                "ap-northeast-2",
+                "us-east-1"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Regions",
+            "type": "array"
+          },
+          "role_arn": {
+            "examples": [
+              "arn:aws:iam::123456789012:role/aws-asm-readonly"
+            ],
+            "maxLength": 2048,
+            "title": "Role Arn",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "role_arn",
+          "external_id",
+          "regions"
+        ],
+        "title": "AwsAccountIn",
+        "type": "object"
+      },
+      "AwsAccountOut": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "auto_register": {
+            "title": "Auto Register",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "external_id_hint": {
+            "description": "ExternalId는 응답에서 가린다 (앞 2자와 길이만)",
+            "title": "External Id Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_collect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AwsJobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Collected At"
+          },
+          "last_prowler": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AwsJobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "prowler_enabled": {
+            "title": "Prowler Enabled",
+            "type": "boolean"
+          },
+          "regions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "resource_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Resource Counts",
+            "type": "object"
+          },
+          "role_arn": {
+            "title": "Role Arn",
+            "type": "string"
+          },
+          "schedule_cron": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Cron"
+          },
+          "schedule_enabled": {
+            "title": "Schedule Enabled",
+            "type": "boolean"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "name",
+          "role_arn",
+          "external_id_hint",
+          "regions",
+          "auto_register",
+          "prowler_enabled",
+          "schedule_enabled",
+          "schedule_cron",
+          "next_run_at",
+          "verified_at",
+          "last_collected_at",
+          "created_by",
+          "created_at"
+        ],
+        "title": "AwsAccountOut",
+        "type": "object"
+      },
+      "AwsAccountPatch": {
+        "description": "지정한 필드만 바꾼다. account_id는 바꿀 수 없다 (삭제 후 다시 등록).",
+        "properties": {
+          "auto_register": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Register"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 1224,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "prowler_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prowler Enabled"
+          },
+          "regions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 30,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regions"
+          },
+          "role_arn": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Arn"
+          }
+        },
+        "title": "AwsAccountPatch",
+        "type": "object"
+      },
+      "AwsJobOut": {
+        "properties": {
+          "account_pk": {
+            "title": "Account Pk",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "stats": {
+            "additionalProperties": true,
+            "title": "Stats",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "account_pk",
+          "kind",
+          "status",
+          "trigger",
+          "requested_by",
+          "stats",
+          "error",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "AwsJobOut",
+        "type": "object"
+      },
+      "AwsPortExposure": {
+        "properties": {
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "넓은 범위 규칙은 None",
+            "title": "Port"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/AwsSgRule"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "scan_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan State"
+          },
+          "verdict": {
+            "enum": [
+              "confirmed",
+              "potential"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "verdict",
+          "rules"
+        ],
+        "title": "AwsPortExposure",
+        "type": "object"
+      },
+      "AwsResourceIpOut": {
+        "properties": {
+          "ip": {
+            "title": "Ip",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "dedicated",
+              "dynamic",
+              "dns_record"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ip",
+          "kind"
+        ],
+        "title": "AwsResourceIpOut",
+        "type": "object"
+      },
+      "AwsResourceOut": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_pk": {
+            "title": "Account Pk",
+            "type": "integer"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "arn": {
+            "title": "Arn",
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "first_seen": {
+            "format": "date-time",
+            "title": "First Seen",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "ips": {
+            "items": {
+              "$ref": "#/components/schemas/AwsResourceIpOut"
+            },
+            "title": "Ips",
+            "type": "array"
+          },
+          "last_seen": {
+            "format": "date-time",
+            "title": "Last Seen",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "public": {
+            "title": "Public",
+            "type": "boolean"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "security_groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Security Groups",
+            "type": "array"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "account_pk",
+          "account_id",
+          "arn",
+          "resource_type",
+          "region",
+          "name",
+          "tags",
+          "security_groups",
+          "public",
+          "active",
+          "details",
+          "ips",
+          "first_seen",
+          "last_seen"
+        ],
+        "title": "AwsResourceOut",
+        "type": "object"
+      },
+      "AwsResourceRef": {
+        "description": "호스트·finding에 붙는 AWS 리소스 요약.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "arn": {
+            "title": "Arn",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "ip_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "account_name",
+          "arn",
+          "resource_type",
+          "region",
+          "name",
+          "tags"
+        ],
+        "title": "AwsResourceRef",
+        "type": "object"
+      },
+      "AwsScheduleIn": {
+        "properties": {
+          "cron": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "examples": [
+              "0 4 * * *"
+            ],
+            "title": "Cron"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AwsScheduleIn",
+        "type": "object"
+      },
+      "AwsSgRule": {
+        "properties": {
+          "from_port": {
+            "title": "From Port",
+            "type": "integer"
+          },
+          "protocol": {
+            "title": "Protocol",
+            "type": "string"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          },
+          "sg": {
+            "title": "Sg",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "to_port": {
+            "title": "To Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sg",
+          "protocol",
+          "from_port",
+          "to_port",
+          "sources",
+          "resource"
+        ],
+        "title": "AwsSgRule",
+        "type": "object"
+      },
+      "AwsVerifyOut": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "AwsVerifyOut",
+        "type": "object"
+      },
       "CertificateOut": {
         "properties": {
           "ciphers": {
@@ -195,16 +954,31 @@
             "type": "string"
           },
           "host_id": {
-            "title": "Host Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
           },
           "id": {
             "title": "Id",
             "type": "integer"
           },
           "ip": {
-            "title": "Ip",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prowler처럼 호스트 없이 AWS 리소스에만 붙은 finding은 None",
+            "title": "Ip"
           },
           "last_seen": {
             "format": "date-time",
@@ -221,6 +995,27 @@
               }
             ],
             "title": "Port"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AwsResourceRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
           },
           "rule_id": {
             "title": "Rule Id",
@@ -317,6 +1112,22 @@
       },
       "HostDetail": {
         "properties": {
+          "aws": {
+            "description": "이 IP에 연결된 활성 AWS 리소스",
+            "items": {
+              "$ref": "#/components/schemas/AwsResourceRef"
+            },
+            "title": "Aws",
+            "type": "array"
+          },
+          "aws_exposures": {
+            "description": "SG 인터넷 개방 × 스캔 결과 (D-045)",
+            "items": {
+              "$ref": "#/components/schemas/AwsPortExposure"
+            },
+            "title": "Aws Exposures",
+            "type": "array"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/FindingOut"
@@ -409,6 +1220,14 @@
       },
       "HostSummary": {
         "properties": {
+          "aws": {
+            "description": "이 IP에 연결된 활성 AWS 리소스",
+            "items": {
+              "$ref": "#/components/schemas/AwsResourceRef"
+            },
+            "title": "Aws",
+            "type": "array"
+          },
           "first_seen": {
             "format": "date-time",
             "title": "First Seen",
@@ -554,6 +1373,99 @@
           "top_hosts"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "Page_AwsAccountOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AwsAccountOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[AwsAccountOut]",
+        "type": "object"
+      },
+      "Page_AwsJobOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AwsJobOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[AwsJobOut]",
+        "type": "object"
+      },
+      "Page_AwsResourceOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AwsResourceOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[AwsResourceOut]",
         "type": "object"
       },
       "Page_ChangeOut_": {
@@ -1739,6 +2651,747 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/aws/accounts": {
+      "get": {
+        "operationId": "list_accounts_api_v1_aws_accounts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AwsAccountOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Accounts",
+        "tags": [
+          "aws"
+        ]
+      },
+      "post": {
+        "operationId": "create_account_api_v1_aws_accounts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwsAccountIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Account",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/accounts/{account_pk}": {
+      "delete": {
+        "operationId": "delete_account_api_v1_aws_accounts__account_pk__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_pk",
+            "required": true,
+            "schema": {
+              "title": "Account Pk",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Account",
+        "tags": [
+          "aws"
+        ]
+      },
+      "get": {
+        "operationId": "get_account_api_v1_aws_accounts__account_pk__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_pk",
+            "required": true,
+            "schema": {
+              "title": "Account Pk",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Account",
+        "tags": [
+          "aws"
+        ]
+      },
+      "patch": {
+        "operationId": "update_account_api_v1_aws_accounts__account_pk__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_pk",
+            "required": true,
+            "schema": {
+              "title": "Account Pk",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwsAccountPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Account",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/accounts/{account_pk}/collect": {
+      "post": {
+        "operationId": "collect_api_v1_aws_accounts__account_pk__collect_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_pk",
+            "required": true,
+            "schema": {
+              "title": "Account Pk",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Collect",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/accounts/{account_pk}/prowler": {
+      "post": {
+        "operationId": "prowler_api_v1_aws_accounts__account_pk__prowler_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_pk",
+            "required": true,
+            "schema": {
+              "title": "Account Pk",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Prowler",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/accounts/{account_pk}/schedule": {
+      "put": {
+        "description": "정기 수집. Prowler가 켜진 계정은 같은 시각에 Prowler도 실행한다. cron은 SCHEDULE_TIMEZONE 기준.",
+        "operationId": "set_schedule_api_v1_aws_accounts__account_pk__schedule_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_pk",
+            "required": true,
+            "schema": {
+              "title": "Account Pk",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwsScheduleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Schedule",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/accounts/{account_pk}/verify": {
+      "post": {
+        "description": "worker가 AssumeRole → GetCallerIdentity를 해 보고 결과를 돌려준다 (최대 45초 대기).",
+        "operationId": "verify_account_api_v1_aws_accounts__account_pk__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_pk",
+            "required": true,
+            "schema": {
+              "title": "Account Pk",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsVerifyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Verify Account",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/jobs": {
+      "get": {
+        "operationId": "list_jobs_api_v1_aws_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "account_pk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Pk"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "collect",
+                    "prowler"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AwsJobOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Jobs",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/jobs/{job_id}": {
+      "get": {
+        "operationId": "get_job_api_v1_aws_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Job",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
+    "/api/v1/aws/resources": {
+      "get": {
+        "operationId": "list_resources_api_v1_aws_resources_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "account_pk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Pk"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource_type",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Resource Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Region"
+            }
+          },
+          {
+            "in": "query",
+            "name": "public",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Public"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_inactive",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Inactive",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "이름·ARN 부분 일치",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이름·ARN 부분 일치",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AwsResourceOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Resources",
+        "tags": [
+          "aws"
+        ]
+      }
+    },
     "/api/v1/changes": {
       "get": {
         "operationId": "list_changes_api_v1_changes_get",
@@ -2047,6 +3700,40 @@
               "title": "Order",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "resource_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Id"
+            }
+          },
+          {
+            "description": "이 AWS 계정 리소스에 붙은 finding만 (Prowler 등)",
+            "in": "query",
+            "name": "aws_account_pk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이 AWS 계정 리소스에 붙은 finding만 (Prowler 등)",
+              "title": "Aws Account Pk"
+            }
           }
         ],
         "responses": {
@@ -2153,6 +3840,61 @@
               ],
               "title": "Sort",
               "type": "string"
+            }
+          },
+          {
+            "description": "이 AWS 계정(등록 id)의 리소스에 연결된 호스트만",
+            "in": "query",
+            "name": "aws_account_pk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이 AWS 계정(등록 id)의 리소스에 연결된 호스트만",
+              "title": "Aws Account Pk"
+            }
+          },
+          {
+            "description": "AWS 리소스 유형 (ec2_instance, eip, elbv2, ...)",
+            "in": "query",
+            "name": "aws_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "AWS 리소스 유형 (ec2_instance, eip, elbv2, ...)",
+              "title": "Aws Type"
+            }
+          },
+          {
+            "description": "true: AWS 리소스에 연결된 호스트만, false: 연결 안 된 호스트만",
+            "in": "query",
+            "name": "aws",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: AWS 리소스에 연결된 호스트만, false: 연결 안 된 호스트만",
+              "title": "Aws"
             }
           }
         ],
@@ -2349,6 +4091,40 @@
               "title": "Order",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "resource_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Id"
+            }
+          },
+          {
+            "description": "이 AWS 계정 리소스에 붙은 finding만 (Prowler 등)",
+            "in": "query",
+            "name": "aws_account_pk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이 AWS 계정 리소스에 붙은 finding만 (Prowler 등)",
+              "title": "Aws Account Pk"
+            }
           }
         ],
         "responses": {
@@ -2539,6 +4315,61 @@
               ],
               "title": "Sort",
               "type": "string"
+            }
+          },
+          {
+            "description": "이 AWS 계정(등록 id)의 리소스에 연결된 호스트만",
+            "in": "query",
+            "name": "aws_account_pk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이 AWS 계정(등록 id)의 리소스에 연결된 호스트만",
+              "title": "Aws Account Pk"
+            }
+          },
+          {
+            "description": "AWS 리소스 유형 (ec2_instance, eip, elbv2, ...)",
+            "in": "query",
+            "name": "aws_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "AWS 리소스 유형 (ec2_instance, eip, elbv2, ...)",
+              "title": "Aws Type"
+            }
+          },
+          {
+            "description": "true: AWS 리소스에 연결된 호스트만, false: 연결 안 된 호스트만",
+            "in": "query",
+            "name": "aws",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: AWS 리소스에 연결된 호스트만, false: 연결 안 된 호스트만",
+              "title": "Aws"
             }
           }
         ],

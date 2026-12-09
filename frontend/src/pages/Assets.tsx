@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap } from "../api/client";
-import type { Certificate, HostDetail, Service } from "../api/types";
+import type { AwsPortExposure, Certificate, HostDetail, Service } from "../api/types";
+import { AwsCell, IpKindBadge, ResourceRef, TagList, typeLabel } from "../components/aws";
 import {
   Badge,
   Button,
@@ -31,6 +32,7 @@ type HostSort = "risk" | "ip" | "last_seen";
 
 function HostFilters() {
   const [params, setParams] = useSearchParams();
+  const awsAccounts = useQuery({ queryKey: ["aws", "accounts"], queryFn: () => unwrap(api.GET("/api/v1/aws/accounts")) });
   const [text, setText] = useState(params.get("cidr") ?? params.get("ip") ?? "");
   const parsed = text.trim() ? parseNet(text) : null;
   const apply = () => {
@@ -94,6 +96,27 @@ function HostFilters() {
         <option value="ip">IP순</option>
         <option value="last_seen">최근 확인순</option>
       </Select>
+      <Select aria-label="AWS 연결" className="w-48" value={params.get("aws_account_pk") ? `acct:${params.get("aws_account_pk")}` : (params.get("aws") ?? "")}
+        onChange={(e) => {
+          const v = e.target.value;
+          const next = new URLSearchParams(params);
+          next.delete("aws");
+          next.delete("aws_account_pk");
+          next.delete("offset");
+          if (v.startsWith("acct:")) next.set("aws_account_pk", v.slice(5));
+          else if (v) next.set("aws", v);
+          setParams(next);
+        }}
+      >
+        <option value="">AWS 연결 무관</option>
+        <option value="true">AWS 리소스만</option>
+        <option value="false">AWS 외 호스트만</option>
+        {awsAccounts.data?.items.map((a) => (
+          <option key={a.id} value={`acct:${a.id}`}>
+            계정 {a.name ?? a.account_id}
+          </option>
+        ))}
+      </Select>
     </form>
   );
 }
@@ -107,11 +130,13 @@ function HostList() {
     cidr: params.get("cidr") ?? undefined,
     only_exposed: params.get("only_exposed") === "1",
     sort: (params.get("sort") ?? "risk") as HostSort,
+    aws: params.get("aws") ? params.get("aws") === "true" : undefined,
+    aws_account_pk: params.get("aws_account_pk") ? Number(params.get("aws_account_pk")) : undefined,
     limit,
     offset,
   };
   const q = useQuery({ queryKey: ["hosts", query], queryFn: () => unwrap(api.GET("/api/v1/hosts", { params: { query } })) });
-  const filtered = !!(query.ip || query.cidr || query.only_exposed);
+  const filtered = !!(query.ip || query.cidr || query.only_exposed || query.aws !== undefined || query.aws_account_pk);
   return (
     <Card title="호스트" actions={q.data && <span className="text-xs text-slate-500">{q.data.total}개</span>}>
       <div className="mb-4">
@@ -138,6 +163,7 @@ function HostList() {
                   <th className={th}>IP</th>
                   <th className={th}>위험 점수</th>
                   <th className={th}>최고 심각도</th>
+                  <th className={th}>AWS</th>
                   <th className={th}>열린 포트</th>
                   <th className={th}>Open Finding</th>
                   <th className={th}>처음 발견</th>
@@ -158,6 +184,9 @@ function HostList() {
                     </td>
                     <td className={td}>
                       <SeverityBadge severity={h.max_severity} />
+                    </td>
+                    <td className={td}>
+                      <AwsCell refs={h.aws ?? []} />
                     </td>
                     <td className={`${td} tabular-nums`}>{h.open_ports}</td>
                     <td className={`${td} tabular-nums`}>{h.open_findings}</td>
@@ -300,6 +329,105 @@ function CertCard({ cert, port }: { cert: Certificate; port: number }) {
   );
 }
 
+const VERDICT: Record<string, { label: string; cls: string; hint: string }> = {
+  confirmed: { label: "확인된 노출", cls: "bg-rose-950/70 text-rose-200 border border-rose-900", hint: "SG가 인터넷(0.0.0.0/0, ::/0)에 열었고 스캔에서도 열린 포트" },
+  potential: { label: "잠재 노출", cls: "bg-amber-950/70 text-amber-200 border border-amber-900", hint: "SG는 인터넷에 열었지만 스캔에서 열린 것을 확인하지 못한 포트" },
+};
+
+function ExposureRow({ e }: { e: AwsPortExposure }) {
+  const v = VERDICT[e.verdict];
+  const rule = e.rules[0];
+  const range = rule.from_port === 0 && rule.to_port === 65535 ? "전체 포트" : rule.from_port === rule.to_port ? String(rule.from_port) : `${rule.from_port}-${rule.to_port}`;
+  return (
+    <tr data-testid={`exposure-${e.port ?? "wide"}`}>
+      <td className={`${td} font-mono`}>{e.port ?? range}</td>
+      <td className={td}>
+        <Badge className={v.cls} title={v.hint}>
+          {v.label}
+        </Badge>
+      </td>
+      <td className={`${td} text-xs text-slate-400`}>{e.scan_state === "open" ? "열림" : e.scan_state === "closed" ? "닫힘" : e.scan_state === "unverified" ? "확인 안 됨" : "—"}</td>
+      <td className={`${td} font-mono text-xs text-slate-400`}>
+        {/* EC2와 EIP처럼 같은 SG를 가진 리소스가 한 IP에 여러 개면 같은 규칙이 반복되므로 한 번만 표시 */}
+        {[...new Map(e.rules.map((r) => [`${r.sg}-${r.protocol}-${r.from_port}-${r.to_port}`, r])).entries()].map(([key, r]) => (
+          <div key={key}>
+            {r.sg} {r.protocol === "-1" ? "all" : r.protocol}/{r.from_port === r.to_port ? r.from_port : `${r.from_port}-${r.to_port}`} ← {r.sources.join(", ")}
+          </div>
+        ))}
+      </td>
+    </tr>
+  );
+}
+
+function AwsResources({ host: h }: { host: HostDetail }) {
+  const refs = h.aws ?? [];
+  const exposures = h.aws_exposures ?? [];
+  return (
+    <Card title="AWS 리소스" actions={<Link to={`/aws?q=${encodeURIComponent(refs[0]?.account_id ?? "")}`} className="text-xs text-sky-400 hover:underline">AWS 화면 →</Link>}>
+      <div className="space-y-5">
+        <Table>
+          <thead>
+            <tr>
+              <th className={th}>유형</th>
+              <th className={th}>이름 / ARN</th>
+              <th className={th}>계정</th>
+              <th className={th}>리전</th>
+              <th className={th}>IP 구분</th>
+              <th className={th}>태그</th>
+            </tr>
+          </thead>
+          <tbody>
+            {refs.map((r) => (
+              <tr key={r.id} data-testid={`host-aws-${r.resource_type}`}>
+                <td className={td}>
+                  <Badge className="bg-amber-950/70 text-amber-200 border border-amber-900/70">{typeLabel(r.resource_type)}</Badge>
+                </td>
+                <td className={`${td} max-w-md`}>
+                  <div>{r.name ?? <span className="text-slate-500">—</span>}</div>
+                  <div className="break-all font-mono text-[11px] text-slate-500">{r.arn}</div>
+                </td>
+                <td className={`${td} font-mono text-xs`}>
+                  {r.account_id}
+                  {r.account_name && <div className="text-slate-500">{r.account_name}</div>}
+                </td>
+                <td className={`${td} font-mono text-xs`}>{r.region}</td>
+                <td className={td}>
+                  <IpKindBadge kind={r.ip_kind} />
+                </td>
+                <td className={td}>
+                  <TagList tags={r.tags} max={6} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+        <div>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Security Group 인터넷 개방 × 스캔 결과</h3>
+          {exposures.length === 0 ? (
+            <p className="text-sm text-slate-500">인터넷(0.0.0.0/0, ::/0)에 열린 TCP 인바운드 규칙이 없습니다.</p>
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>포트</th>
+                  <th className={th}>판정</th>
+                  <th className={th}>스캔</th>
+                  <th className={th}>SG 규칙</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exposures.map((e, i) => (
+                  <ExposureRow key={`${e.port}-${i}`} e={e} />
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 function HostView({ id }: { id: number }) {
   const [includeClosed, setIncludeClosed] = useState(false);
   const q = useQuery({
@@ -324,6 +452,7 @@ function HostBody({ host: h, includeClosed, setIncludeClosed }: { host: HostDeta
         <Stat label="열린 포트" value={h.open_ports} />
         <Stat label="Open Finding" value={h.open_findings} hint={`처음 발견 ${fmtDate(h.first_seen)}`} />
       </div>
+      {(h.aws?.length ?? 0) > 0 && <AwsResources host={h} />}
       <Card
         title="포트 / 서비스"
         actions={
@@ -377,7 +506,10 @@ function HostBody({ host: h, includeClosed, setIncludeClosed }: { host: HostDeta
                     <div className="font-mono text-xs text-slate-500">{f.rule_id}</div>
                   </td>
                   <td className={`${td} font-mono`}>{f.port ?? "—"}</td>
-                  <td className={td}>{f.source}</td>
+                  <td className={td}>
+                    {f.source}
+                    {f.resource && <ResourceRef resource={f.resource} className="mt-1 max-w-[14rem]" />}
+                  </td>
                   <td className={td}>
                     <FindingStatusBadge status={f.status} />
                   </td>
@@ -394,7 +526,7 @@ function HostBody({ host: h, includeClosed, setIncludeClosed }: { host: HostDeta
 
 function AssetExport() {
   const [params] = useSearchParams();
-  const filtered = ["ip", "cidr", "only_exposed"].some((k) => params.has(k));
+  const filtered = ["ip", "cidr", "only_exposed", "aws", "aws_account_pk"].some((k) => params.has(k));
   return (
     <DownloadButton url={`/api/v1/export/hosts.csv${exportQuery(params)}`} filename="hosts.csv">
       CSV 내보내기{filtered ? " (필터 적용)" : ""}

@@ -11,6 +11,7 @@ export const NAV = [
   { to: "/assets", label: "Assets", icon: "▤" },
   { to: "/findings", label: "Findings", icon: "⚑" },
   { to: "/changes", label: "Changes", icon: "Δ" },
+  { to: "/aws", label: "AWS", icon: "☁" },
   { to: "/settings", label: "Settings", icon: "⚙" },
 ];
 

@@ -3,6 +3,7 @@ import { useAuth } from "./auth";
 import { Layout } from "./components/Layout";
 import { EmptyState, LoadingState } from "./components/ui";
 import Assets from "./pages/Assets";
+import Aws from "./pages/Aws";
 import Changes from "./pages/Changes";
 import Findings from "./pages/Findings";
 import Login from "./pages/Login";
@@ -22,6 +23,7 @@ function Routes() {
   if (pathname === "/assets") return <Assets />;
   if (pathname === "/findings") return <Findings />;
   if (pathname === "/changes") return <Changes />;
+  if (pathname === "/aws") return <Aws />;
   if (pathname === "/settings") return <Settings />;
   const scan = matchPath("/scans/:id", pathname);
   if (scan) return <Scans key={scan.id} id={scan.id} />;

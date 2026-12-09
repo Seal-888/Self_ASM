@@ -17,6 +17,7 @@ export default defineConfig({
   projects: [
     { name: "flow", testMatch: /main-flow\.spec\.ts/ },
     { name: "phase3", testMatch: /phase3\.spec\.ts/, dependencies: ["flow"] },
-    { name: "screenshots", testMatch: /screenshots\.spec\.ts/, dependencies: ["phase3"] },
+    { name: "phase4", testMatch: /phase4\.spec\.ts/, dependencies: ["phase3"] },
+    { name: "screenshots", testMatch: /screenshots\.spec\.ts/, dependencies: ["phase4"] },
   ],
 });

@@ -4,6 +4,168 @@
  */
 
 export interface paths {
+    "/api/v1/aws/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Accounts */
+        get: operations["list_accounts_api_v1_aws_accounts_get"];
+        put?: never;
+        /** Create Account */
+        post: operations["create_account_api_v1_aws_accounts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/aws/accounts/{account_pk}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Account */
+        get: operations["get_account_api_v1_aws_accounts__account_pk__get"];
+        put?: never;
+        post?: never;
+        /** Delete Account */
+        delete: operations["delete_account_api_v1_aws_accounts__account_pk__delete"];
+        options?: never;
+        head?: never;
+        /** Update Account */
+        patch: operations["update_account_api_v1_aws_accounts__account_pk__patch"];
+        trace?: never;
+    };
+    "/api/v1/aws/accounts/{account_pk}/collect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Collect */
+        post: operations["collect_api_v1_aws_accounts__account_pk__collect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/aws/accounts/{account_pk}/prowler": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prowler */
+        post: operations["prowler_api_v1_aws_accounts__account_pk__prowler_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/aws/accounts/{account_pk}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Schedule
+         * @description 정기 수집. Prowler가 켜진 계정은 같은 시각에 Prowler도 실행한다. cron은 SCHEDULE_TIMEZONE 기준.
+         */
+        put: operations["set_schedule_api_v1_aws_accounts__account_pk__schedule_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/aws/accounts/{account_pk}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Account
+         * @description worker가 AssumeRole → GetCallerIdentity를 해 보고 결과를 돌려준다 (최대 45초 대기).
+         */
+        post: operations["verify_account_api_v1_aws_accounts__account_pk__verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/aws/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jobs */
+        get: operations["list_jobs_api_v1_aws_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/aws/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["get_job_api_v1_aws_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/aws/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Resources */
+        get: operations["list_resources_api_v1_aws_resources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/changes": {
         parameters: {
             query?: never;
@@ -444,6 +606,264 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AwsAccountIn */
+        AwsAccountIn: {
+            /**
+             * Account Id
+             * @example 123456789012
+             */
+            account_id: string;
+            /**
+             * Auto Register
+             * @default false
+             */
+            auto_register: boolean;
+            /** External Id */
+            external_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Prowler Enabled
+             * @default false
+             */
+            prowler_enabled: boolean;
+            /**
+             * Regions
+             * @example [
+             *       "ap-northeast-2",
+             *       "us-east-1"
+             *     ]
+             */
+            regions: string[];
+            /**
+             * Role Arn
+             * @example arn:aws:iam::123456789012:role/aws-asm-readonly
+             */
+            role_arn: string;
+        };
+        /** AwsAccountOut */
+        AwsAccountOut: {
+            /** Account Id */
+            account_id: string;
+            /** Auto Register */
+            auto_register: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /**
+             * External Id Hint
+             * @description ExternalId는 응답에서 가린다 (앞 2자와 길이만)
+             */
+            external_id_hint: string;
+            /** Id */
+            id: number;
+            last_collect?: components["schemas"]["AwsJobOut"] | null;
+            /** Last Collected At */
+            last_collected_at: string | null;
+            last_prowler?: components["schemas"]["AwsJobOut"] | null;
+            /** Name */
+            name: string | null;
+            /** Next Run At */
+            next_run_at: string | null;
+            /** Prowler Enabled */
+            prowler_enabled: boolean;
+            /** Regions */
+            regions: string[];
+            /** Resource Counts */
+            resource_counts?: {
+                [key: string]: number;
+            };
+            /** Role Arn */
+            role_arn: string;
+            /** Schedule Cron */
+            schedule_cron: string | null;
+            /** Schedule Enabled */
+            schedule_enabled: boolean;
+            /** Verified At */
+            verified_at: string | null;
+        };
+        /**
+         * AwsAccountPatch
+         * @description 지정한 필드만 바꾼다. account_id는 바꿀 수 없다 (삭제 후 다시 등록).
+         */
+        AwsAccountPatch: {
+            /** Auto Register */
+            auto_register?: boolean | null;
+            /** External Id */
+            external_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Prowler Enabled */
+            prowler_enabled?: boolean | null;
+            /** Regions */
+            regions?: string[] | null;
+            /** Role Arn */
+            role_arn?: string | null;
+        };
+        /** AwsJobOut */
+        AwsJobOut: {
+            /** Account Pk */
+            account_pk: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Requested By */
+            requested_by: string | null;
+            /** Started At */
+            started_at: string | null;
+            /** Stats */
+            stats: {
+                [key: string]: unknown;
+            };
+            /** Status */
+            status: string;
+            /** Trigger */
+            trigger: string;
+        };
+        /** AwsPortExposure */
+        AwsPortExposure: {
+            /**
+             * Port
+             * @description 넓은 범위 규칙은 None
+             */
+            port: number | null;
+            /** Rules */
+            rules: components["schemas"]["AwsSgRule"][];
+            /** Scan State */
+            scan_state?: string | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "confirmed" | "potential";
+        };
+        /** AwsResourceIpOut */
+        AwsResourceIpOut: {
+            /** Ip */
+            ip: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dedicated" | "dynamic" | "dns_record";
+        };
+        /** AwsResourceOut */
+        AwsResourceOut: {
+            /** Account Id */
+            account_id: string;
+            /** Account Pk */
+            account_pk: number;
+            /** Active */
+            active: boolean;
+            /** Arn */
+            arn: string;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            first_seen: string;
+            /** Id */
+            id: number;
+            /** Ips */
+            ips: components["schemas"]["AwsResourceIpOut"][];
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            last_seen: string;
+            /** Name */
+            name: string | null;
+            /** Public */
+            public: boolean;
+            /** Region */
+            region: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Security Groups */
+            security_groups: string[];
+            /** Tags */
+            tags: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * AwsResourceRef
+         * @description 호스트·finding에 붙는 AWS 리소스 요약.
+         */
+        AwsResourceRef: {
+            /** Account Id */
+            account_id: string;
+            /** Account Name */
+            account_name: string | null;
+            /** Arn */
+            arn: string;
+            /** Id */
+            id: number;
+            /** Ip Kind */
+            ip_kind?: string | null;
+            /** Name */
+            name: string | null;
+            /** Region */
+            region: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Tags */
+            tags: {
+                [key: string]: string;
+            };
+        };
+        /** AwsScheduleIn */
+        AwsScheduleIn: {
+            /**
+             * Cron
+             * @example 0 4 * * *
+             */
+            cron?: string | null;
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** AwsSgRule */
+        AwsSgRule: {
+            /** From Port */
+            from_port: number;
+            /** Protocol */
+            protocol: string;
+            /** Resource */
+            resource: string;
+            /** Sg */
+            sg: string;
+            /** Sources */
+            sources: string[];
+            /** To Port */
+            to_port: number;
+        };
+        /** AwsVerifyOut */
+        AwsVerifyOut: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Ok */
+            ok: boolean;
+        };
         /** CertificateOut */
         CertificateOut: {
             /** Ciphers */
@@ -517,11 +937,14 @@ export interface components {
              */
             first_seen: string;
             /** Host Id */
-            host_id: number;
+            host_id: number | null;
             /** Id */
             id: number;
-            /** Ip */
-            ip: string;
+            /**
+             * Ip
+             * @description Prowler처럼 호스트 없이 AWS 리소스에만 붙은 finding은 None
+             */
+            ip: string | null;
             /**
              * Last Seen
              * Format: date-time
@@ -529,6 +952,9 @@ export interface components {
             last_seen: string;
             /** Port */
             port: number | null;
+            resource?: components["schemas"]["AwsResourceRef"] | null;
+            /** Resource Id */
+            resource_id?: number | null;
             /** Rule Id */
             rule_id: string;
             /** Severity */
@@ -559,6 +985,16 @@ export interface components {
         };
         /** HostDetail */
         HostDetail: {
+            /**
+             * Aws
+             * @description 이 IP에 연결된 활성 AWS 리소스
+             */
+            aws?: components["schemas"]["AwsResourceRef"][];
+            /**
+             * Aws Exposures
+             * @description SG 인터넷 개방 × 스캔 결과 (D-045)
+             */
+            aws_exposures?: components["schemas"]["AwsPortExposure"][];
             /** Findings */
             findings: components["schemas"]["FindingOut"][];
             /**
@@ -590,6 +1026,11 @@ export interface components {
         };
         /** HostSummary */
         HostSummary: {
+            /**
+             * Aws
+             * @description 이 IP에 연결된 활성 AWS 리소스
+             */
+            aws?: components["schemas"]["AwsResourceRef"][];
             /**
              * First Seen
              * Format: date-time
@@ -639,6 +1080,39 @@ export interface components {
             };
             /** Top Hosts */
             top_hosts: components["schemas"]["HostSummary"][];
+        };
+        /** Page[AwsAccountOut] */
+        Page_AwsAccountOut_: {
+            /** Items */
+            items: components["schemas"]["AwsAccountOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[AwsJobOut] */
+        Page_AwsJobOut_: {
+            /** Items */
+            items: components["schemas"]["AwsJobOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[AwsResourceOut] */
+        Page_AwsResourceOut_: {
+            /** Items */
+            items: components["schemas"]["AwsResourceOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
         };
         /** Page[ChangeOut] */
         Page_ChangeOut_: {
@@ -1070,6 +1544,398 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_accounts_api_v1_aws_accounts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AwsAccountOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_account_api_v1_aws_accounts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwsAccountIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_account_api_v1_aws_accounts__account_pk__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_account_api_v1_aws_accounts__account_pk__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_account_api_v1_aws_accounts__account_pk__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwsAccountPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collect_api_v1_aws_accounts__account_pk__collect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prowler_api_v1_aws_accounts__account_pk__prowler_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_schedule_api_v1_aws_accounts__account_pk__schedule_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwsScheduleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_account_api_v1_aws_accounts__account_pk__verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsVerifyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jobs_api_v1_aws_jobs_get: {
+        parameters: {
+            query?: {
+                account_pk?: number | null;
+                kind?: ("collect" | "prowler") | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AwsJobOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_api_v1_aws_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_resources_api_v1_aws_resources_get: {
+        parameters: {
+            query?: {
+                account_pk?: number | null;
+                resource_type?: string[];
+                region?: string | null;
+                public?: boolean | null;
+                include_inactive?: boolean;
+                /** @description 이름·ARN 부분 일치 */
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AwsResourceOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_changes_api_v1_changes_get: {
         parameters: {
             query?: {
@@ -1125,6 +1991,9 @@ export interface operations {
                 q?: string | null;
                 sort?: "severity" | "last_seen" | "first_seen" | "ip";
                 order?: "asc" | "desc";
+                resource_id?: number | null;
+                /** @description 이 AWS 계정 리소스에 붙은 finding만 (Prowler 등) */
+                aws_account_pk?: number | null;
             };
             header?: never;
             path?: never;
@@ -1162,6 +2031,12 @@ export interface operations {
                 /** @description 열린 포트가 있는 호스트만 */
                 only_exposed?: boolean;
                 sort?: "risk" | "ip" | "last_seen";
+                /** @description 이 AWS 계정(등록 id)의 리소스에 연결된 호스트만 */
+                aws_account_pk?: number | null;
+                /** @description AWS 리소스 유형 (ec2_instance, eip, elbv2, ...) */
+                aws_type?: string | null;
+                /** @description true: AWS 리소스에 연결된 호스트만, false: 연결 안 된 호스트만 */
+                aws?: boolean | null;
             };
             header?: never;
             path?: never;
@@ -1205,6 +2080,9 @@ export interface operations {
                 q?: string | null;
                 sort?: "severity" | "last_seen" | "first_seen" | "ip";
                 order?: "asc" | "desc";
+                resource_id?: number | null;
+                /** @description 이 AWS 계정 리소스에 붙은 finding만 (Prowler 등) */
+                aws_account_pk?: number | null;
             };
             header?: never;
             path?: never;
@@ -1279,6 +2157,12 @@ export interface operations {
                 /** @description 열린 포트가 있는 호스트만 */
                 only_exposed?: boolean;
                 sort?: "risk" | "ip" | "last_seen";
+                /** @description 이 AWS 계정(등록 id)의 리소스에 연결된 호스트만 */
+                aws_account_pk?: number | null;
+                /** @description AWS 리소스 유형 (ec2_instance, eip, elbv2, ...) */
+                aws_type?: string | null;
+                /** @description true: AWS 리소스에 연결된 호스트만, false: 연결 안 된 호스트만 */
+                aws?: boolean | null;
             };
             header?: never;
             path?: never;

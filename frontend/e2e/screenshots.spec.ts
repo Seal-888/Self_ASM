@@ -47,6 +47,8 @@ test("주요 화면 스크린샷", async ({ page }) => {
   await page.goto("/findings");
   await expect(page.getByTestId("finding-row-exposed-database")).toBeVisible();
   await page.screenshot({ path: shot("08-findings"), fullPage: true });
+  // Phase 4부터 Prowler 결과가 많아 첫 페이지에 없을 수 있으므로 호스트로 좁혀서 연다
+  await page.goto("/findings?ip=172.30.0.10");
   await page.getByTestId("finding-row-weak-tls-version").click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.screenshot({ path: shot("09-finding-detail") });
