@@ -14,7 +14,7 @@ celery_app = Celery(
 )
 celery_app.conf.update(
     task_default_queue="default",
-    task_routes={"asm.scan.*": {"queue": "scans"}},
+    task_routes={"asm.scan.*": {"queue": "scans"}, "asm.aws.prowler": {"queue": "scans"}},
     task_acks_late=True,  # 워커가 죽으면 재전달
     worker_prefetch_multiplier=1,  # 긴 스캔 작업을 한 워커가 몰아 가져가지 않도록
     task_serializer="json",

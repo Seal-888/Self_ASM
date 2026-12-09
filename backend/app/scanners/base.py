@@ -150,10 +150,12 @@ class ToolCancelled(ToolError):
     pass
 
 
-def run_tool(args: list[str], *, timeout_s: int, stdin: str | None = None, should_cancel: CancelCheck | None = None) -> str:
+def run_tool(args: list[str], *, timeout_s: int, stdin: str | None = None, should_cancel: CancelCheck | None = None,
+             env: dict[str, str] | None = None) -> str:  # fmt: skip
     """외부 도구를 안전하게 실행한다. 항상 리스트 인자, shell=False.
 
     1초마다 취소 여부를 확인하고, 취소되거나 시간이 넘으면 프로세스를 종료한다.
+    env를 주면 그 환경 변수만 넘긴다 (None이면 상속).
     """
     if not args or not all(isinstance(a, str) for a in args):
         raise ToolError("tool arguments must be a non-empty list of str")
@@ -165,6 +167,7 @@ def run_tool(args: list[str], *, timeout_s: int, stdin: str | None = None, shoul
             stderr=subprocess.PIPE,
             text=True,
             shell=False,
+            env=env,
         )
     except FileNotFoundError as e:
         raise ToolError(f"{args[0]} is not installed") from e

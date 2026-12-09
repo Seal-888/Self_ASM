@@ -2,3 +2,4 @@ pytest
 httpx2
 ruff
 fakeredis
+moto[ec2,elb,elbv2,cloudfront,apigateway,apigatewayv2,rds,s3,route53,sts]

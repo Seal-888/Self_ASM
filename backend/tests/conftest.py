@@ -96,7 +96,9 @@ def enqueued(monkeypatch):
     monkeypatch.setattr(dispatch, "revoke", lambda task_id: revoked.append(task_id))
     reports: list[int] = []
     monkeypatch.setattr(dispatch, "enqueue_report", lambda job_id: reports.append(job_id) or f"report-{job_id}")
-    return {"jobs": calls, "revoked": revoked, "reports": reports}
+    aws: list[tuple[int, str]] = []
+    monkeypatch.setattr(dispatch, "enqueue_aws", lambda job_id, kind: aws.append((job_id, kind)) or f"aws-{job_id}")
+    return {"jobs": calls, "revoked": revoked, "reports": reports, "aws": aws}
 
 
 @pytest.fixture

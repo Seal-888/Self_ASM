@@ -1,0 +1,817 @@
+[
+ {
+  "message": "EC2 Instance i-d4f1a9e550eafc19c does not have detailed monitoring enabled.",
+  "metadata": {
+   "event_code": "ec2_instance_detailed_monitoring_enabled",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.54.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 2,
+  "severity": "Low",
+  "status": "New",
+  "status_code": "FAIL",
+  "status_detail": "EC2 Instance i-d4f1a9e550eafc19c does not have detailed monitoring enabled.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "logging",
+    "forensics-ready"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-cloudwatch-new.html",
+    "https://www.trendmicro.com/trendaivisiononecloudriskmanagement/knowledge-base/aws/EC2/instance-detailed-monitoring.html",
+    "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-cloudwatch-new.html#enable-detailed-monitoring-instance"
+   ],
+   "notes": "",
+   "compliance": {
+    "PCI-4.0": [
+     "10.2.1.1.15",
+     "10.4.1.1.4",
+     "10.4.1.3",
+     "10.4.2.4",
+     "10.6.3.15",
+     "10.7.1.5",
+     "10.7.2.5",
+     "A3.3.1.7",
+     "A3.5.1.7"
+    ],
+    "KISA-ISMS-P-2023": [
+     "2.9.2"
+    ]
+   },
+   "scan_id": "01a2598f-d2aa-7597-9fc3-e9ecb149d9b6",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "ec2",
+    "name": "EC2 instance has detailed monitoring enabled",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "ec2_instance_detailed_monitoring_enabled"
+   },
+   "created_time": 1796798927,
+   "created_time_dt": "2026-12-09T06:48:47.530841",
+   "desc": "**EC2 instances** are assessed for **CloudWatch detailed monitoring**, indicating whether 1-minute metrics collection is enabled.\n\nInstances lacking this setting provide only 5-minute metrics.",
+   "title": "EC2 instance has detailed monitoring enabled",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices"
+   ],
+   "uid": "prowler-aws-ec2_instance_detailed_monitoring_enabled-123456789012-us-east-1-i-d4f1a9e550eafc19c"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "data": {
+     "details": "",
+     "metadata": {
+      "id": "i-d4f1a9e550eafc19c",
+      "arn": "arn:aws:ec2:us-east-1:123456789012:instance/i-d4f1a9e550eafc19c",
+      "state": "running",
+      "region": "us-east-1",
+      "type": "m1.small",
+      "image_id": "ami-12c6146b",
+      "launch_time": "2026-12-09 06:48:47+00:00",
+      "state_transition_reason": "",
+      "private_dns": "ip-10-170-169-253.ec2.internal",
+      "private_ip": "10.170.169.253",
+      "public_dns": "ec2-54-214-236-100.compute-1.amazonaws.com",
+      "public_ip": "54.214.236.100",
+      "user_data": null,
+      "http_tokens": "optional",
+      "http_endpoint": "enabled",
+      "monitoring_state": "disabled",
+      "security_groups": [
+       "sg-0ebd7c73eb8376622"
+      ],
+      "subnet_id": "subnet-0b96d70e01fd4c286",
+      "instance_profile": null,
+      "network_interfaces": [
+       "eni-1ae7100e19f314529"
+      ],
+      "ipv6_addresses": [],
+      "virtualization_type": "hvm",
+      "enclaves_enabled": false,
+      "hibernation_enabled": false,
+      "platform": "windows",
+      "tags": null
+     }
+    },
+    "group": {
+     "name": "ec2"
+    },
+    "labels": [],
+    "name": "i-d4f1a9e550eafc19c",
+    "type": "AwsEc2Instance",
+    "uid": "arn:aws:ec2:us-east-1:123456789012:instance/i-d4f1a9e550eafc19c"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Enable **detailed monitoring** to collect `1-minute` metrics on critical instances. Use **defense in depth**: baseline normal behavior, create alerts for anomalies, and correlate metrics with logs and traces. Review dashboards regularly. *If costs matter*, prioritize production, internet-facing, and autoscaling fleets.",
+   "references": [
+    "https://hub.prowler.com/check/ec2_instance_detailed_monitoring_enabled"
+   ]
+  },
+  "risk_details": "Without 1-minute metrics, visibility drops, delaying detection of:\n- Sudden CPU/network/disk spikes affecting **availability**\n- **Malicious workloads** (crypto-mining, brute force)\n- **Data exfiltration** patterns\nSlower detection expands blast radius, raising incident impact and response cost.",
+  "time": 1796798927,
+  "time_dt": "2026-12-09T06:48:47.530841",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ },
+ {
+  "message": "Security group web (sg-0ebd7c73eb8376622) has SSH port 22 open to the Internet.",
+  "metadata": {
+   "event_code": "ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.54.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 4,
+  "severity": "High",
+  "status": "New",
+  "status_code": "FAIL",
+  "status_detail": "Security group web (sg-0ebd7c73eb8376622) has SSH port 22 open to the Internet.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "internet-exposed"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://docs.aws.amazon.com/vpc/latest/userguide/VPC_SecurityGroups.html",
+    "https://www.trendmicro.com/trendaivisiononecloudriskmanagement/knowledge-base/aws/EC2/unrestricted-ssh-access.html"
+   ],
+   "notes": "",
+   "compliance": {
+    "NIST-CSF-1.1": [
+     "ae_1",
+     "ac_3",
+     "ac_5",
+     "ds_7",
+     "pt_4"
+    ],
+    "PCI-4.0": [
+     "1.2.8.17",
+     "1.3.1.19",
+     "1.3.2.19",
+     "1.4.2.18",
+     "1.5.1.17",
+     "A1.1.3.17"
+    ]
+   },
+   "scan_id": "01a2598f-d2aa-7597-9fc3-e9ecb149d9b6",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "ec2",
+    "name": "Security group does not allow ingress from 0.0.0.0/0 or ::/0 to TCP port 22 (SSH)",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22"
+   },
+   "created_time": 1796798927,
+   "created_time_dt": "2026-12-09T06:48:47.530841",
+   "desc": "**EC2 security groups** are assessed for **inbound SSH exposure** by locating ingress rules that allow `TCP 22` from the Internet (`0.0.0.0/0` or `::/0`).\n\nOnly groups in use are considered; sets already flagged for all-port exposure are not repeated.",
+   "attacks": [
+    {
+     "tactic": {
+      "name": "Initial Access"
+     },
+     "technique": {
+      "name": "Trusted Relationship",
+      "src_url": "https://attack.mitre.org/techniques/T1199/",
+      "uid": "T1199"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Exfiltration"
+     },
+     "technique": {
+      "name": "Exfiltration Over Alternative Protocol",
+      "src_url": "https://attack.mitre.org/techniques/T1048/",
+      "uid": "T1048"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Impact"
+     },
+     "technique": {
+      "name": "Endpoint Denial of Service",
+      "src_url": "https://attack.mitre.org/techniques/T1499/",
+      "uid": "T1499"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Impact"
+     },
+     "technique": {
+      "name": "Network Denial of Service",
+      "src_url": "https://attack.mitre.org/techniques/T1498/",
+      "uid": "T1498"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Discovery"
+     },
+     "technique": {
+      "name": "Network Service Discovery",
+      "src_url": "https://attack.mitre.org/techniques/T1046/",
+      "uid": "T1046"
+     }
+    }
+   ],
+   "title": "Security group does not allow ingress from 0.0.0.0/0 or ::/0 to TCP port 22 (SSH)",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices/Network Reachability",
+    "Software and Configuration Checks/Industry and Regulatory Standards/AWS Foundational Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/CIS AWS Foundations Benchmark",
+    "TTPs/Initial Access/Unauthorized Access"
+   ],
+   "uid": "prowler-aws-ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22-123456789012-us-east-1-sg-0ebd7c73eb8376622"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "data": {
+     "details": "web",
+     "metadata": {
+      "name": "web",
+      "region": "us-east-1",
+      "arn": "arn:aws:ec2:us-east-1:123456789012:security-group/sg-0ebd7c73eb8376622",
+      "id": "sg-0ebd7c73eb8376622",
+      "vpc_id": "vpc-2cb0aa8ea5009c659",
+      "associated_sgs": [],
+      "network_interfaces": [
+       {
+        "id": "eni-1ae7100e19f314529",
+        "association": {
+         "IpOwnerId": "123456789012",
+         "PublicDnsName": "ip-54-214-236-100.ec2.internal",
+         "PublicIp": "54.214.236.100"
+        },
+        "attachment": {
+         "attachment_id": "eni-attach-973f4b154e003ae1d",
+         "instance_id": "i-d4f1a9e550eafc19c",
+         "instance_owner_id": "123456789012",
+         "status": "attached"
+        },
+        "private_ip": "10.170.169.253",
+        "public_ip_addresses": [],
+        "type": "interface",
+        "subnet_id": "subnet-0b96d70e01fd4c286",
+        "vpc_id": "vpc-2cb0aa8ea5009c659",
+        "region": "us-east-1",
+        "tags": []
+       }
+      ],
+      "ingress_rules": [
+       {
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22,
+        "UserIdGroupPairs": [],
+        "IpRanges": [
+         {
+          "CidrIp": "0.0.0.0/0"
+         }
+        ],
+        "Ipv6Ranges": [],
+        "PrefixListIds": []
+       },
+       {
+        "IpProtocol": "tcp",
+        "FromPort": 6379,
+        "ToPort": 6379,
+        "UserIdGroupPairs": [],
+        "IpRanges": [
+         {
+          "CidrIp": "0.0.0.0/0"
+         }
+        ],
+        "Ipv6Ranges": [],
+        "PrefixListIds": []
+       }
+      ],
+      "egress_rules": [
+       {
+        "IpProtocol": "-1",
+        "UserIdGroupPairs": [],
+        "IpRanges": [
+         {
+          "CidrIp": "0.0.0.0/0"
+         }
+        ],
+        "Ipv6Ranges": [],
+        "PrefixListIds": []
+       }
+      ],
+      "tags": []
+     }
+    },
+    "group": {
+     "name": "ec2"
+    },
+    "labels": [],
+    "name": "sg-0ebd7c73eb8376622",
+    "type": "AwsEc2SecurityGroup",
+    "uid": "arn:aws:ec2:us-east-1:123456789012:security-group/sg-0ebd7c73eb8376622"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Apply **least privilege** to SSH:\n- Disallow `0.0.0.0/0` and `::/0`; allow only trusted IPs or VPN ranges\n- Prefer **private access** via bastion hosts or AWS Systems Manager Session Manager\n- Enforce **key-based auth**, disable passwords, rotate keys\n- Add **network segmentation** and monitoring for **defense in depth**",
+   "references": [
+    "https://hub.prowler.com/check/ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22"
+   ]
+  },
+  "risk_details": "Exposed **SSH** invites Internet-scale **brute force** and **credential stuffing**. A successful login grants **remote shell**, enabling data theft (confidentiality), code or config tampering (integrity), and cryptomining or service disruption (availability), plus **lateral movement** within the environment.",
+  "time": 1796798927,
+  "time_dt": "2026-12-09T06:48:47.530841",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ },
+ {
+  "message": "Security group web (sg-0ebd7c73eb8376622) has Redis port 6379 open to the Internet.",
+  "metadata": {
+   "event_code": "ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_redis_6379",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.54.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 4,
+  "severity": "High",
+  "status": "New",
+  "status_code": "FAIL",
+  "status_detail": "Security group web (sg-0ebd7c73eb8376622) has Redis port 6379 open to the Internet.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "internet-exposed"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://docs.aws.amazon.com/vpc/latest/userguide/VPC_SecurityGroups.html",
+    "https://support.icompaas.com/support/solutions/articles/62000233806-ensure-no-ec2-instances-allow-ingress-from-the-internet-to-tcp-port-6379-redis-"
+   ],
+   "notes": "",
+   "compliance": {
+    "AWS-Well-Architected-Framework-Security-Pillar": [
+     "SEC05-BP03"
+    ],
+    "C5-2025": [
+     "PI-01.01AC"
+    ]
+   },
+   "scan_id": "01a2598f-d2aa-7597-9fc3-e9ecb149d9b6",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "ec2",
+    "name": "Security group does not allow ingress from 0.0.0.0/0 or ::/0 to Redis TCP port 6379",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_redis_6379"
+   },
+   "created_time": 1796798927,
+   "created_time_dt": "2026-12-09T06:48:47.530841",
+   "desc": "**EC2 security groups** permitting Internet sources (`0.0.0.0/0` or `::/0`) to `TCP 6379` are identified, indicating Redis is reachable from public networks",
+   "attacks": [
+    {
+     "tactic": {
+      "name": "Initial Access"
+     },
+     "technique": {
+      "name": "Trusted Relationship",
+      "src_url": "https://attack.mitre.org/techniques/T1199/",
+      "uid": "T1199"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Exfiltration"
+     },
+     "technique": {
+      "name": "Exfiltration Over Alternative Protocol",
+      "src_url": "https://attack.mitre.org/techniques/T1048/",
+      "uid": "T1048"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Impact"
+     },
+     "technique": {
+      "name": "Endpoint Denial of Service",
+      "src_url": "https://attack.mitre.org/techniques/T1499/",
+      "uid": "T1499"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Impact"
+     },
+     "technique": {
+      "name": "Network Denial of Service",
+      "src_url": "https://attack.mitre.org/techniques/T1498/",
+      "uid": "T1498"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Discovery"
+     },
+     "technique": {
+      "name": "Network Service Discovery",
+      "src_url": "https://attack.mitre.org/techniques/T1046/",
+      "uid": "T1046"
+     }
+    }
+   ],
+   "title": "Security group does not allow ingress from 0.0.0.0/0 or ::/0 to Redis TCP port 6379",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices/Network Reachability",
+    "Software and Configuration Checks/Industry and Regulatory Standards/AWS Foundational Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/CIS AWS Foundations Benchmark",
+    "TTPs/Initial Access",
+    "Effects/Data Exposure"
+   ],
+   "uid": "prowler-aws-ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_redis_6379-123456789012-us-east-1-sg-0ebd7c73eb8376622"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "data": {
+     "details": "web",
+     "metadata": {
+      "name": "web",
+      "region": "us-east-1",
+      "arn": "arn:aws:ec2:us-east-1:123456789012:security-group/sg-0ebd7c73eb8376622",
+      "id": "sg-0ebd7c73eb8376622",
+      "vpc_id": "vpc-2cb0aa8ea5009c659",
+      "associated_sgs": [],
+      "network_interfaces": [
+       {
+        "id": "eni-1ae7100e19f314529",
+        "association": {
+         "IpOwnerId": "123456789012",
+         "PublicDnsName": "ip-54-214-236-100.ec2.internal",
+         "PublicIp": "54.214.236.100"
+        },
+        "attachment": {
+         "attachment_id": "eni-attach-973f4b154e003ae1d",
+         "instance_id": "i-d4f1a9e550eafc19c",
+         "instance_owner_id": "123456789012",
+         "status": "attached"
+        },
+        "private_ip": "10.170.169.253",
+        "public_ip_addresses": [],
+        "type": "interface",
+        "subnet_id": "subnet-0b96d70e01fd4c286",
+        "vpc_id": "vpc-2cb0aa8ea5009c659",
+        "region": "us-east-1",
+        "tags": []
+       }
+      ],
+      "ingress_rules": [
+       {
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22,
+        "UserIdGroupPairs": [],
+        "IpRanges": [
+         {
+          "CidrIp": "0.0.0.0/0"
+         }
+        ],
+        "Ipv6Ranges": [],
+        "PrefixListIds": []
+       },
+       {
+        "IpProtocol": "tcp",
+        "FromPort": 6379,
+        "ToPort": 6379,
+        "UserIdGroupPairs": [],
+        "IpRanges": [
+         {
+          "CidrIp": "0.0.0.0/0"
+         }
+        ],
+        "Ipv6Ranges": [],
+        "PrefixListIds": []
+       }
+      ],
+      "egress_rules": [
+       {
+        "IpProtocol": "-1",
+        "UserIdGroupPairs": [],
+        "IpRanges": [
+         {
+          "CidrIp": "0.0.0.0/0"
+         }
+        ],
+        "Ipv6Ranges": [],
+        "PrefixListIds": []
+       }
+      ],
+      "tags": []
+     }
+    },
+    "group": {
+     "name": "ec2"
+    },
+    "labels": [],
+    "name": "sg-0ebd7c73eb8376622",
+    "type": "AwsEc2SecurityGroup",
+    "uid": "arn:aws:ec2:us-east-1:123456789012:security-group/sg-0ebd7c73eb8376622"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Restrict Redis to **private connectivity** and apply **least privilege**:\n- Allow `6379` only from required app hosts, security groups, or CIDRs\n- Prefer VPC/private networks or VPN over public IPs\n- Enforce Redis `AUTH` and TLS, bind to private interfaces\n- Use segmentation and monitoring for **defense in depth**",
+   "references": [
+    "https://hub.prowler.com/check/ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_redis_6379"
+   ]
+  },
+  "risk_details": "Public Redis access undermines **confidentiality, integrity, and availability**:\n- Read keys and secrets\n- Modify or flush data and configs\n- Exhaust memory for DoS\nAttackers can brute-force `AUTH`, exploit replication or modules for code execution, and pivot within the VPC.",
+  "time": 1796798927,
+  "time_dt": "2026-12-09T06:48:47.530841",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ },
+ {
+  "message": "S3 Bucket probe-bucket has bucket ACLs enabled.",
+  "metadata": {
+   "event_code": "s3_bucket_acl_prohibited",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.54.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 3,
+  "severity": "Medium",
+  "status": "New",
+  "status_code": "FAIL",
+  "status_detail": "S3 Bucket probe-bucket has bucket ACLs enabled.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "identity-access"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/about-object-ownership.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/ensure-object-ownership.html"
+   ],
+   "notes": "",
+   "compliance": {
+    "PCI-4.0": [
+     "7.2.1.24",
+     "7.2.2.24",
+     "7.2.5.18",
+     "7.3.1.18",
+     "7.3.2.18",
+     "7.3.3.18",
+     "8.2.7.18",
+     "8.2.8.20",
+     "8.3.4.18"
+    ],
+    "AWS-Well-Architected-Framework-Security-Pillar": [
+     "SEC05-BP02"
+    ]
+   },
+   "scan_id": "01a2598f-d2aa-7597-9fc3-e9ecb149d9b6",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "s3",
+    "name": "S3 bucket has bucket ACLs disabled",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "s3_bucket_acl_prohibited"
+   },
+   "created_time": 1796798927,
+   "created_time_dt": "2026-12-09T06:48:47.530841",
+   "desc": "**Amazon S3 buckets** are evaluated for **Object Ownership** set to `BucketOwnerEnforced`, which disables bucket and object ACLs. Buckets using any other ownership setting indicate that ACLs remain enabled.",
+   "title": "S3 bucket has bucket ACLs disabled",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/AWS Foundational Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/CIS AWS Foundations Benchmark"
+   ],
+   "uid": "prowler-aws-s3_bucket_acl_prohibited-123456789012-us-east-1-probe-bucket"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "data": {
+     "details": "",
+     "metadata": {
+      "arn": "arn:aws:s3:::probe-bucket",
+      "name": "probe-bucket",
+      "owner_id": "75aa57f09aa0c8caeab4f8c24e99d10f8e7faeebf76c078efc7c6caea54ba06a",
+      "owner": null,
+      "versioning": false,
+      "logging": false,
+      "public_access_block": {
+       "block_public_acls": false,
+       "ignore_public_acls": false,
+       "block_public_policy": false,
+       "restrict_public_buckets": false
+      },
+      "acl_grantees": [
+       {
+        "display_name": null,
+        "ID": "75aa57f09aa0c8caeab4f8c24e99d10f8e7faeebf76c078efc7c6caea54ba06a",
+        "type": "CanonicalUser",
+        "URI": null,
+        "permission": "FULL_CONTROL"
+       }
+      ],
+      "policy": {},
+      "encryption": null,
+      "region": "us-east-1",
+      "logging_target_bucket": null,
+      "ownership": null,
+      "object_lock": false,
+      "mfa_delete": false,
+      "tags": [],
+      "lifecycle": [],
+      "replication_rules": [],
+      "versioning_retrieved": true,
+      "replication_retrieved": true,
+      "notification_config": {},
+      "object_sampling": null
+     }
+    },
+    "group": {
+     "name": "s3"
+    },
+    "labels": [],
+    "name": "probe-bucket",
+    "type": "AwsS3Bucket",
+    "uid": "arn:aws:s3:::probe-bucket"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Disable ACLs by setting **Object Ownership** to `BucketOwnerEnforced` and manage access with **IAM** and **bucket policies** under **least privilege**. Centralize authorization, review policies regularly, and use organizational guardrails to prevent re-enabling ACLs. *Migrate ACL-based grants into policies before the change.*",
+   "references": [
+    "https://hub.prowler.com/check/s3_bucket_acl_prohibited"
+   ]
+  },
+  "risk_details": "With **ACLs enabled**, access can bypass centralized policy controls, impacting confidentiality and integrity.\n- Unintended public or cross-account reads/writes\n- Object-writer ownership blocking bucket-owner governance\n- Per-object grants hinder auditing, enabling data exfiltration or tampering",
+  "time": 1796798927,
+  "time_dt": "2026-12-09T06:48:47.530841",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ }
+]

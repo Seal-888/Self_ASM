@@ -185,8 +185,10 @@ class ServiceOut(_ORM):
 
 class FindingOut(_ORM):
     id: int
-    host_id: int
-    ip: str
+    host_id: int | None
+    ip: str | None = Field(description="Prowler처럼 호스트 없이 AWS 리소스에만 붙은 finding은 None")
+    resource_id: int | None = None
+    resource: "AwsResourceRef | None" = None
     port: int | None
     source: str
     rule_id: str
@@ -214,8 +216,136 @@ class HostSummary(BaseModel):
     max_severity: Severity | None
     first_seen: datetime
     last_seen: datetime
+    aws: list["AwsResourceRef"] = Field(default_factory=list, description="이 IP에 연결된 활성 AWS 리소스")
 
 
 class HostDetail(HostSummary):
     services: list[ServiceOut]
     findings: list[FindingOut]
+    aws_exposures: list["AwsPortExposure"] = Field(default_factory=list, description="SG 인터넷 개방 × 스캔 결과 (D-045)")
+
+
+# ── AWS (Phase 4) ──
+class AwsAccountIn(BaseModel):
+    account_id: str = Field(max_length=12, examples=["123456789012"])
+    name: str | None = Field(default=None, max_length=200)
+    role_arn: str = Field(max_length=2048, examples=["arn:aws:iam::123456789012:role/aws-asm-readonly"])
+    external_id: str = Field(max_length=1224)
+    regions: list[str] = Field(max_length=30, examples=[["ap-northeast-2", "us-east-1"]])
+    auto_register: bool = False
+    prowler_enabled: bool = False
+
+
+class AwsAccountPatch(BaseModel):
+    """지정한 필드만 바꾼다. account_id는 바꿀 수 없다 (삭제 후 다시 등록)."""
+
+    name: str | None = Field(default=None, max_length=200)
+    role_arn: str | None = Field(default=None, max_length=2048)
+    external_id: str | None = Field(default=None, max_length=1224)
+    regions: list[str] | None = Field(default=None, max_length=30)
+    auto_register: bool | None = None
+    prowler_enabled: bool | None = None
+
+
+class AwsJobOut(_ORM):
+    id: int
+    account_pk: int
+    kind: str
+    status: str
+    trigger: str
+    requested_by: str | None
+    stats: dict[str, Any]
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class AwsAccountOut(BaseModel):
+    id: int
+    account_id: str
+    name: str | None
+    role_arn: str
+    external_id_hint: str = Field(description="ExternalId는 응답에서 가린다 (앞 2자와 길이만)")
+    regions: list[str]
+    auto_register: bool
+    prowler_enabled: bool
+    schedule_enabled: bool
+    schedule_cron: str | None
+    next_run_at: datetime | None
+    verified_at: datetime | None
+    last_collected_at: datetime | None
+    created_by: str | None
+    created_at: datetime
+    resource_counts: dict[str, int] = Field(default_factory=dict)
+    last_collect: AwsJobOut | None = None
+    last_prowler: AwsJobOut | None = None
+
+
+class AwsVerifyOut(BaseModel):
+    ok: bool
+    account_id: str | None = None
+    error: str | None = None
+
+
+class AwsScheduleIn(BaseModel):
+    enabled: bool
+    cron: str | None = Field(default=None, max_length=100, examples=["0 4 * * *"])
+
+
+class AwsResourceIpOut(BaseModel):
+    ip: str
+    kind: Literal["dedicated", "dynamic", "dns_record"]
+
+
+class AwsResourceOut(BaseModel):
+    id: int
+    account_pk: int
+    account_id: str
+    arn: str
+    resource_type: str
+    region: str
+    name: str | None
+    tags: dict[str, str]
+    security_groups: list[str]
+    public: bool
+    active: bool
+    details: dict[str, Any]
+    ips: list[AwsResourceIpOut]
+    first_seen: datetime
+    last_seen: datetime
+
+
+class AwsResourceRef(BaseModel):
+    """호스트·finding에 붙는 AWS 리소스 요약."""
+
+    id: int
+    account_id: str
+    account_name: str | None
+    arn: str
+    resource_type: str
+    region: str
+    name: str | None
+    tags: dict[str, str]
+    ip_kind: str | None = None
+
+
+class AwsSgRule(BaseModel):
+    sg: str
+    protocol: str
+    from_port: int
+    to_port: int
+    sources: list[str]
+    resource: str
+
+
+class AwsPortExposure(BaseModel):
+    port: int | None = Field(description="넓은 범위 규칙은 None")
+    verdict: Literal["confirmed", "potential"]
+    scan_state: str | None = None
+    rules: list[AwsSgRule]
+
+
+FindingOut.model_rebuild()
+HostSummary.model_rebuild()
+HostDetail.model_rebuild()

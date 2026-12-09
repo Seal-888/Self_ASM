@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.aws.correlate import correlate
 from app.core.config import Settings
 from app.core.scope import ScopeRule, TargetValidationError, expand, ip_allowed, validate_target
 from app.models import Finding, ScanJob, ScopeRuleModel
@@ -166,6 +167,8 @@ def run_pipeline(
     resolved = [c.ref_id for c in changes if c.change_type == "resolved_finding"]
     resolved_hosts = set(db.scalars(select(Finding.host_id).where(Finding.id.in_(resolved)))) if resolved else set()
     rescore = set(persister.touched_host_ids) | persister.closed_host_ids | resolved_hosts
+    # AWS Security Group과 상관 분석: 확인된/잠재 노출, 기존 finding 심각도 상향 (D-045). AWS 매핑이 없으면 아무것도 안 한다.
+    rescore |= correlate(db, sorted(rescore), started)
     persister.update_risk_scores(sorted(rescore))
     db.commit()
     listener.stage("persist", "done", closed_ports=closed)

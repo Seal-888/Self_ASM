@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from app.api.routes import assets, exports, me, overview, scans, scope, settings, targets
+from app.api.routes import assets, aws, exports, me, overview, scans, scope, settings, targets
 from app.core.security import get_current_principal
 
 api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(get_current_principal)])
@@ -15,6 +15,7 @@ api_router.include_router(assets.router)
 api_router.include_router(overview.router)
 api_router.include_router(exports.router)
 api_router.include_router(settings.router)
+api_router.include_router(aws.router)
 
 # WebSocket은 HTTPBearer dependency를 쓸 수 없어 별도 라우터. 핸들러 안에서 같은 authenticate_token으로 인증한다.
 ws_router = APIRouter(prefix="/api/v1")

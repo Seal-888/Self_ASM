@@ -15,6 +15,8 @@ class Target(Base):
     value: Mapped[str] = mapped_column(CIDR, nullable=False, unique=True)  # 정규화된 네트워크 (단일 IP는 /32)
     label: Mapped[str | None] = mapped_column(String(200))
     tags: Mapped[list[str]] = mapped_column(ARRAY(String(64)), nullable=False, server_default="{}")
+    # 사람이 만든 행은 NULL. AWS 수집기가 자동 등록한 행은 "aws:<account_pk>" (D-044)
+    managed_by: Mapped[str | None] = mapped_column(String(64), index=True)
     owner: Mapped[str | None] = mapped_column(String(200))  # Phase 5
     # 정기 스캔 (Phase 3). 시각 해석은 SCHEDULE_TIMEZONE 기준, next_run_at은 UTC
     schedule_cron: Mapped[str | None] = mapped_column(String(100))

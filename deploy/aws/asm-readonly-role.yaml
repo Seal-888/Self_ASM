@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  aws-asm 수집용 읽기 전용 역할 (docs/DECISIONS.md D-041). 수집 대상 계정마다 배포한다.
+  ASM worker의 자격 증명(TrustedPrincipalArn)이 ExternalId와 함께 AssumeRole 한다.
+  권한은 docs/aws-iam-policy.json과 같다. EnableProwler=true면 Prowler 점검용 AWS 관리형 정책을 추가한다.
+
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    Description: >-
+      AssumeRole을 허용할 주체. ASM worker가 쓰는 IAM 역할 ARN (예: EC2 인스턴스 프로파일 역할
+      arn:aws:iam::111122223333:role/aws-asm-worker). 계정 루트(arn:aws:iam::111122223333:root)는 권장하지 않는다.
+    AllowedPattern: "^arn:aws[a-z-]*:iam::\\d{12}:(role|user)/.+$"
+  ExternalId:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    MaxLength: 1224
+    AllowedPattern: "^[\\w+=,.@:/-]+$"
+    Description: ASM에 계정을 등록할 때 입력하는 값. 추측하기 어려운 임의 문자열(16자 이상)을 쓴다.
+  RoleName:
+    Type: String
+    Default: aws-asm-readonly
+  EnableProwler:
+    Type: String
+    AllowedValues: ["false", "true"]
+    Default: "false"
+    Description: true면 SecurityAudit, ViewOnlyAccess 관리형 정책을 붙인다 (Prowler 전체 점검에 필요, 읽기 전용).
+  MaxSessionDuration:
+    Type: Number
+    Default: 3600
+    MinValue: 3600
+    MaxValue: 43200
+    Description: Prowler가 1시간을 넘게 도는 큰 계정이면 늘린다 (초).
+
+Conditions:
+  ProwlerOn: !Equals [!Ref EnableProwler, "true"]
+
+Resources:
+  AsmReadOnlyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: aws-asm read-only collector (public asset inventory)
+      MaxSessionDuration: !Ref MaxSessionDuration
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      ManagedPolicyArns: !If
+        - ProwlerOn
+        - - !Sub arn:${AWS::Partition}:iam::aws:policy/SecurityAudit
+          - !Sub arn:${AWS::Partition}:iam::aws:policy/job-function/ViewOnlyAccess
+        - !Ref AWS::NoValue
+      Policies:
+        - PolicyName: aws-asm-collector
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AsmCollectorReadOnly
+                Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeAddresses
+                  - ec2:DescribeSecurityGroups
+                  - ec2:DescribeNetworkInterfaces
+                  - elasticloadbalancing:DescribeLoadBalancers
+                  - elasticloadbalancing:DescribeTags
+                  - rds:DescribeDBInstances
+                  - cloudfront:ListDistributions
+                  - cloudfront:ListTagsForResource
+                  - s3:ListAllMyBuckets
+                  - s3:GetBucketLocation
+                  - s3:GetBucketPolicyStatus
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:GetBucketTagging
+                  - s3:GetAccountPublicAccessBlock
+                  - route53:ListHostedZones
+                  - route53:ListResourceRecordSets
+                Resource: "*"
+              # API 키 값(/apikeys?includeValues) 등을 읽지 못하도록 목록 경로로만 제한
+              - Sid: AsmApiGatewayListOnly
+                Effect: Allow
+                Action: apigateway:GET
+                Resource:
+                  - !Sub arn:${AWS::Partition}:apigateway:*::/restapis
+                  - !Sub arn:${AWS::Partition}:apigateway:*::/apis
+
+Outputs:
+  RoleArn:
+    Description: ASM 계정 등록 화면의 Role ARN에 입력
+    Value: !GetAtt AsmReadOnlyRole.Arn
+  AccountId:
+    Value: !Ref AWS::AccountId

@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     # 알림·리포트에 넣을 대시보드 주소 (예: https://asm.example.com). 비워 두면 링크를 넣지 않는다.
     public_base_url: str | None = None
 
+    # AWS 연동 (Phase 4). 기본 자격 증명은 boto3 기본 체인(운영: 스캐너 EC2 인스턴스 프로파일)으로 worker에서만 쓴다.
+    aws_sts_region: str = "us-east-1"
+    aws_role_session_name: str = "aws-asm"
+    aws_call_timeout_s: int = Field(default=30, ge=5, le=300)
+    aws_dns_timeout_s: float = Field(default=5.0, ge=0.5, le=30)
+    prowler_bin: str = "/opt/prowler/bin/prowler"
+    prowler_timeout_s: int = Field(default=7200, ge=60)
+
     @field_validator("schedule_timezone")
     @classmethod
     def _tz(cls, v: str) -> str:

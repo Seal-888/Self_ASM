@@ -15,7 +15,6 @@ class Host(Base):
     ip: Mapped[str] = mapped_column(INET, nullable=False, unique=True)
     reverse_dns: Mapped[str | None] = mapped_column(String(255))
     risk_score: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
-    aws_resource_id: Mapped[int | None] = mapped_column()  # Phase 4: aws_resources FK
     last_scan_job_id: Mapped[int | None] = mapped_column(ForeignKey("scan_jobs.id", ondelete="SET NULL"))
     first_seen: Mapped[datetime] = seen_at()
     last_seen: Mapped[datetime] = seen_at()

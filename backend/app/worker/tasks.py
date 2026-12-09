@@ -27,8 +27,13 @@ def ping() -> str:
 @celery_app.task(name="asm.maintenance.reap_stale_scans")
 def reap_stale() -> list[int]:
     """beat가 1분마다 실행. 워커가 사라진 running 잡을 failed로 정리한다."""
+    from app.aws.jobs import reap_stale_jobs
+
     with session_scope() as db:
-        return reap_stale_scans(db, progress.get_redis())
+        reaped = reap_stale_scans(db, progress.get_redis())
+    with session_scope() as db:
+        reap_stale_jobs(db, get_settings())
+    return reaped
 
 
 @celery_app.task(name="asm.maintenance.rescore_hosts")
@@ -51,10 +56,46 @@ def _on_worker_ready(sender=None, **_):
 @celery_app.task(name="asm.scheduler.tick")
 def scheduler_tick() -> list[int]:
     """beat가 1분마다 실행. 정기 스캔 시각이 된 대상에 스캔을 만든다."""
+    from app.aws.jobs import run_due_accounts
     from app.worker.scheduler import run_due
 
     with session_scope() as db:
-        return run_due(db, progress.get_redis(), get_settings())
+        started = run_due(db, progress.get_redis(), get_settings())
+    with session_scope() as db:
+        run_due_accounts(db, get_settings())
+    return started
+
+
+@celery_app.task(name="asm.aws.collect", acks_late=True)
+def aws_collect(job_id: int) -> str:
+    from app.aws.jobs import run_collect
+
+    with session_scope() as db:
+        return run_collect(db, job_id, get_settings())
+
+
+@celery_app.task(name="asm.aws.prowler", acks_late=True)
+def aws_prowler(job_id: int) -> str:
+    from app.aws.jobs import run_prowler_job
+
+    with session_scope() as db:
+        return run_prowler_job(db, job_id, get_settings())
+
+
+@celery_app.task(name="asm.aws.verify")
+def aws_verify(account_pk: int) -> dict:
+    from app.aws.jobs import verify
+    from app.models import AwsAccount
+
+    with session_scope() as db:
+        account = db.get(AwsAccount, account_pk)
+        if account is None:
+            return {"ok": False, "error": "account not found"}
+        result = verify(account, get_settings())
+        if result["ok"]:
+            account.verified_at = datetime.now(UTC)
+            db.commit()
+        return result
 
 
 @celery_app.task(name="asm.scan.run", acks_late=True)

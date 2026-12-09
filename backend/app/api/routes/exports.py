@@ -12,9 +12,9 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from app.api.deps import DB, ClientIP
-from app.api.routes.assets import FindingFilter, HostFilter, _summary, finding_filter, findings_select, host_filter, hosts_select
+from app.api.routes.assets import FindingFilter, HostFilter, finding_filter, findings_select, host_filter, hosts_select, summaries
 from app.core.security import CurrentPrincipal
-from app.models import Service
+from app.models import AwsResource, Service
 from app.services.audit import audit
 
 router = APIRouter(prefix="/export", tags=["export"])
@@ -60,15 +60,18 @@ def export_findings(db: DB, f: Annotated[FindingFilter, Depends(finding_filter)]
     rows = db.execute(findings_select(f).limit(MAX_ROWS)).all()
     audit(db, actor=principal.subject, action="export.findings", object_type="finding", detail={"rows": len(rows)}, client_ip=ip)
     db.commit()
-    header = ["id", "severity", "status", "title", "ip", "port", "source", "rule_id", "first_seen", "last_seen", "status_note"]
-    data = ([fi.id, fi.severity, fi.status, fi.title, str(hip), fi.port, fi.source, fi.rule_id, fi.first_seen, fi.last_seen,
-             fi.status_note] for fi, hip in rows)  # fmt: skip
+    arns = dict(db.execute(select(AwsResource.id, AwsResource.arn)
+                           .where(AwsResource.id.in_({fi.resource_id for fi, _ in rows if fi.resource_id}))).all())  # fmt: skip
+    header = ["id", "severity", "status", "title", "ip", "port", "source", "rule_id", "aws_resource", "first_seen", "last_seen",
+              "status_note"]  # fmt: skip
+    data = ([fi.id, fi.severity, fi.status, fi.title, str(hip) if hip is not None else "", fi.port, fi.source, fi.rule_id,
+             arns.get(fi.resource_id), fi.first_seen, fi.last_seen, fi.status_note] for fi, hip in rows)  # fmt: skip
     return _download("findings", csv_stream(header, data))
 
 
 @router.get("/hosts.csv", response_class=StreamingResponse, responses={200: {"content": {"text/csv": {}}}})
 def export_hosts(db: DB, f: Annotated[HostFilter, Depends(host_filter)], principal: CurrentPrincipal, ip: ClientIP):
-    rows = [_summary(r) for r in db.execute(hosts_select(f).limit(MAX_ROWS)).all()]
+    rows = summaries(db, db.execute(hosts_select(f).limit(MAX_ROWS)).all())
     ports: dict[int, list[str]] = defaultdict(list)
     if rows:
         svc = db.execute(
@@ -81,7 +84,8 @@ def export_hosts(db: DB, f: Annotated[HostFilter, Depends(host_filter)], princip
             ports[hid].append(f"{port}/{proto}" + (f" {desc}" if desc else ""))
     audit(db, actor=principal.subject, action="export.hosts", object_type="host", detail={"rows": len(rows)}, client_ip=ip)
     db.commit()
-    header = ["ip", "risk_score", "max_severity", "open_ports", "open_findings", "services", "first_seen", "last_seen"]
-    data = ([r["ip"], r["risk_score"], r["max_severity"], r["open_ports"], r["open_findings"], ports[r["id"]], r["first_seen"],
-             r["last_seen"]] for r in rows)  # fmt: skip
+    header = ["ip", "risk_score", "max_severity", "open_ports", "open_findings", "services", "aws_resources", "first_seen", "last_seen"]
+    data = ([r["ip"], r["risk_score"], r["max_severity"], r["open_ports"], r["open_findings"], ports[r["id"]],
+             [f"{a['account_id']}/{a['region']}/{a['resource_type']}:{a['name'] or a['arn']}" for a in r["aws"]],
+             r["first_seen"], r["last_seen"]] for r in rows)  # fmt: skip
     return _download("assets", csv_stream(header, data))
