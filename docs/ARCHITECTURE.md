@@ -60,19 +60,28 @@ backend/
 │   ├── core/
 │   │   ├── config.py        # Settings (pydantic-settings). 약한 ADMIN_TOKEN이면 기동 실패
 │   │   ├── security.py      # get_current_principal, Principal, require_roles  ← 인증 단일 진입점
-│   │   └── scope.py         # (Phase 1) 입력 검증 + allow/deny 판정
+│   │   └── scope.py         # 입력 검증 + allow/deny 판정 (API와 Worker가 공유)
 │   ├── api/
 │   │   ├── router.py        # /api/v1 라우터: 라우터 레벨 Depends(get_current_principal)
-│   │   └── routes/          # health(공개), me, (Phase 1) scope, targets, scans, hosts, findings
+│   │   ├── routes/          # health(공개), me, scope, targets, scans(+WS), assets(hosts, findings)
+│   │   ├── schemas.py       # 요청/응답 모델
+│   │   └── deps.py          # DB, Redis, 요청자 IP
 │   ├── db/                  # Base(naming convention), 세션
-│   ├── models/              # (Phase 1) SQLAlchemy 모델
+│   ├── models/              # SQLAlchemy 모델 (inet/cidr, VARCHAR+CHECK enum)
+│   ├── services/audit.py    # 감사 로그 헬퍼
 │   ├── scanners/
-│   │   ├── base.py          # Scanner ABC, ScanContext, StageResult, run_tool()
-│   │   └── naabu.py, nmap.py, httpx.py, tlsx.py, nuclei.py   # (Phase 1)
-│   ├── rules/               # (Phase 1) 자체 규칙 엔진 + rules/*.yaml
+│   │   ├── base.py          # Scanner ABC, ScanContext, StageResult, run_tool() (취소/타임아웃)
+│   │   ├── parsers.py       # 도구 출력 → 정규화 (순수 함수, fixture 테스트)
+│   │   ├── ports.py         # 프로파일별 포트 목록
+│   │   └── naabu.py, nmap.py, httpx.py, tlsx.py, nuclei.py
+│   ├── rules/               # 규칙 엔진(engine.py) + default.yaml
 │   └── worker/
 │       ├── celery_app.py    # 큐: scans / default
-│       └── tasks.py         # (Phase 1) asm.scan.run 파이프라인 태스크
+│       ├── tasks.py         # asm.scan.run (잡 상태 관리)
+│       ├── pipeline.py      # 스코프 2차 검사 → 5단계 → 규칙 → 정리
+│       ├── persist.py       # upsert, 닫힌 포트, 위험 점수, 스냅샷
+│       ├── progress.py      # Redis 진행률, 취소 플래그
+│       └── dispatch.py      # API → Celery
 ├── migrations/              # Alembic
 └── tests/
 ```
@@ -121,18 +130,18 @@ flowchart TD
 | 단계 | 도구 | 입력 | 비고 |
 |---|---|---|---|
 | 검증 | `ipaddress` | 사용자 입력 | 형식, 최대 대역(IPv4 /22, IPv6 /120), 사설/예약 대역 기본 거부, allowlist 포함, denylist 우선 |
-| ① 포트 | naabu | IP 목록 | ICMP 생략(`-Pn`과 같은 효과). AWS는 ICMP를 막는 경우가 많기 때문. rate와 concurrency는 설정값 |
-| ② 서비스 | nmap `-sV` | 열린 (ip, port) | 열린 포트만 지정하므로 빠르다. `-oX`로 받아 파싱 |
-| ③ 웹 | httpx | 서비스가 http(s)이거나 웹 포트 | status, title, server, tech, 리다이렉트 |
-| ④ TLS | tlsx | TLS 서비스 | 만료, 자체서명, TLS1.0/1.1, 약한 cipher |
-| ⑤ 취약점 | nuclei | httpx URL + 네트워크 서비스 | `-etags intrusive,dos,fuzz`, `-severity low,medium,high,critical`, rate-limit |
+| ① 포트 | naabu | IP 목록 | TCP connect, `-Pn`(ICMP 생략: AWS는 ICMP를 막는 경우가 많다). 포트는 프로파일 목록을 명시(D-016) |
+| ② 서비스 | nmap `-sT -sV` | 열린 (ip, port) | 호스트별로 실행(최대 4개 병렬). 한 호스트 실패는 그 호스트만 기록 |
+| ③ 웹 | httpx | 서비스명에 http가 있거나 흔한 웹 포트 | `-no-fallback`으로 http/https 둘 다 시도하고, https가 되는 포트의 http 결과는 버린다 |
+| ④ TLS | tlsx | nmap tunnel=ssl, https 엔드포인트, 흔한 TLS 포트 | `-version-enum`으로 지원 버전 전체, 만료, 자체서명, SHA256 지문 |
+| ⑤ 취약점 | nuclei | httpx URL + 그 외 열린 host:port | standard/deep만. `-etags intrusive,dos,fuzz`, `-ni`, `-omit-raw`. info는 panel/eol 태그만 보관(D-017) |
 | ⑥ 규칙 | 내장 | 누적 결과 | `rules/*.yaml` (포트 노출, TLS, HTTP only 등) |
 
 ### 4.2 프로파일
 | 프로파일 | 포트 범위 | nuclei | 용도 |
 |---|---|---|---|
-| quick | top 100 | 실행 안 함 | 빠른 노출 확인 |
-| standard | top 1000 | 실행 | 기본값 |
+| quick | 큐레이션 ~100개 ∪ 규칙 감시 포트 | 실행 안 함 | 빠른 노출 확인 |
+| standard | nmap 빈도 상위 1000 ∪ quick | 실행 | 기본값 |
 | deep | 1-65535 | 실행 | 정기 심층 점검 |
 
 ### 4.3 확장성: Scanner 인터페이스
@@ -156,9 +165,37 @@ class Scanner(ABC):
 - 대상 목록은 인자 대신 stdin이나 임시 파일(`-l`)로 넘긴다. 인자 길이 제한과 인자 주입을 함께 피할 수 있다.
 
 ### 4.5 진행률
-워커는 단계가 바뀔 때마다 Redis `scan:{id}:progress`에 `{stage, done, total, pct}`를 기록한다.
-API는 `GET /api/v1/scans/{id}`와 WebSocket `/api/v1/ws/scans/{id}`로 이 값을 전달한다.
-취소는 `revoke(terminate=True)`와 DB 상태 `cancelled`로 처리한다.
+워커는 단계가 바뀔 때마다 Redis `asm:scan:{id}:progress`에 다음을 기록한다:
+`{status, current_stage, percent, stages: {scope|naabu|nmap|httpx|tlsx|nuclei|rules|persist: {status, 건수, error}}}`.
+스캔이 끝나면 최종값을 `scan_jobs.progress`에 보존한다.
+API는 `GET /api/v1/scans/{id}`와 WebSocket `/api/v1/ws/scans/{id}`로 이 값을 전달한다. WebSocket은 1초 간격으로 확인해서 바뀐 경우에만 보내고, 스캔이 끝나면 닫는다.
+취소는 D-023의 협조적 취소로 처리한다.
+
+### 4.6 API 요약
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET/POST | `/api/v1/scope` | 스코프 규칙 목록/추가 (allow/deny) |
+| DELETE | `/api/v1/scope/{id}` | 삭제 |
+| GET/POST | `/api/v1/targets` | 대상 목록(페이지)/등록. 검증 실패는 422 `{code, message}` |
+| GET/DELETE | `/api/v1/targets/{id}` | 조회/삭제 (진행 중 스캔이 있으면 409) |
+| GET/POST | `/api/v1/scans` | 스캔 목록/요청 `{target_id, profile}` → 202 |
+| GET | `/api/v1/scans/{id}` | 상태 + 실시간 진행률 |
+| POST | `/api/v1/scans/{id}/cancel` | 취소 |
+| WS | `/api/v1/ws/scans/{id}` | 진행률 스트림 (D-019 인증) |
+| GET | `/api/v1/hosts` | 필터: ip, cidr, min_risk, only_exposed / 정렬: risk, ip, last_seen |
+| GET | `/api/v1/hosts/{id}` | 서비스 → 웹/인증서, Finding |
+| GET | `/api/v1/findings` | 필터: severity[], status[], source[], host_id, ip, rule_id, q |
+| PATCH | `/api/v1/findings/{id}` | `{status: open|fixed|accepted, note}` |
+
+검증 실패 코드: `invalid_format`, `host_bits_set`, `range_too_large`, `non_public_range`, `scope_not_allowed`, `scope_denied`, `scope_too_broad`.
+
+### 4.7 검증용 랩
+`deploy/lab/docker-compose.lab.yml`은 의도적으로 취약한 대상 3개(172.30.0.10~12)를 띄운다.
+- 172.30.0.10: nginx. TLS 1.0~1.3 허용, 10일 뒤 만료되는 자체서명 인증서
+- 172.30.0.11: HTTP만 제공
+- 172.30.0.12: 인증 없는 Redis
+
+이 랩으로 실제 도구를 써서 파이프라인 전체를 검증한다. 테스트 fixture도 이 랩에서 받은 실제 출력이다.
 
 ---
 
@@ -308,15 +345,15 @@ erDiagram
 
 | # | 요구사항 | 구현 위치 | 상태 |
 |---|---|---|---|
-| 1 | 스코프 이중 검사 | `core/scope.py`를 API와 Worker에서 각각 호출 | Phase 1 |
+| 1 | 스코프 이중 검사 | `core/scope.py`: API(대상 등록, 스캔 요청 시) + Worker(IP 단위) | **완료** |
 | 2 | 명령 주입 방지 | `scanners/base.py::run_tool` (리스트 인자, shell=False, 타임아웃) | **완료** (테스트 포함) |
 | 3 | 인증 단일 dependency | `core/security.py::get_current_principal`, 라우터 레벨 강제 | **완료** (테스트 포함) |
-| 4 | 속도 제한 | `Settings.naabu_*`, `nuclei_*` (보수적 기본값) | 설정 **완료**, 적용은 Phase 1 |
-| 5 | nuclei 파괴적 템플릿 제외 | `Settings.nuclei_exclude_tags` → `-etags` | 설정 **완료**, 적용은 Phase 1 |
-| 6 | 감사 로그 | `audit_logs` + 서비스 계층 헬퍼 | Phase 1 |
+| 4 | 속도 제한 | naabu `-rate/-c`, httpx/nuclei `-rate-limit`, nuclei `-c`, 단계별 타임아웃 | **완료** |
+| 5 | nuclei 파괴적 템플릿 제외 | `-exclude-tags`에 intrusive/dos/fuzz가 빠지면 실행 거부 | **완료** |
+| 6 | 감사 로그 | scope.create/delete, target.create/delete, scan.create/cancel, finding.status, scan.targets_dropped | **완료** |
 | 7 | 비밀값 관리 | `.env`(gitignore), `.env.example`, compose `${VAR:?}` | **완료** |
 | + | 네트워크 노출 최소화 | frontend만 `127.0.0.1` 바인딩, DB와 Redis는 호스트에 노출 안 함 | **완료** |
-| + | 컨테이너 권한 최소화 | api/frontend는 non-root, worker는 `cap_drop: ALL` 후 `NET_RAW`/`NET_ADMIN`만 추가 | **완료** |
+| + | 컨테이너 권한 최소화 | 전부 non-root. worker는 `cap_drop: ALL` + `no-new-privileges` (connect 스캔, D-009) | **완료** |
 | + | 웹 보안 헤더 | nginx: CSP, X-Frame-Options, nosniff, Referrer-Policy | **완료** |
 
 ---
@@ -325,8 +362,8 @@ erDiagram
 
 | Phase | 범위 | 완료 기준 |
 |---|---|---|
-| **0 (현재)** | 뼈대: 디렉토리, compose, 인증 dependency, Scanner 인터페이스, 문서 | `docker compose up` → `/healthz` 200, `/api/v1/me` 토큰 검증, React 로그인 |
-| **1** | 스캔 엔진과 API: 모델과 마이그레이션, scope/targets/scans/hosts/findings API, 5단계 스캐너와 파서, 규칙 엔진, 감사 로그, worker 이미지에 스캐너 설치(버전 고정과 SHA256 검증) | 테스트 대상 quick 스캔 결과 저장, 스코프 밖 요청 거부, 파서는 fixture로 테스트 |
+| **0** ✅ | 뼈대: 디렉토리, compose, 인증 dependency, Scanner 인터페이스, 문서 | `docker compose up` → `/healthz` 200, `/api/v1/me` 토큰 검증, React 로그인 |
+| **1** ✅ | 스캔 엔진과 API: 모델과 마이그레이션, scope/targets/scans/hosts/findings API, 5단계 스캐너와 파서, 규칙 엔진, 감사 로그, worker 이미지에 스캐너 설치(버전 고정과 SHA256 검증) | 테스트 대상 quick 스캔 결과 저장, 스코프 밖 요청 거부, 파서는 fixture로 테스트 |
 | **2** | 대시보드: Overview, Targets, Scans(실시간 진행률), Assets, Findings, Settings. OpenAPI 타입 생성 | Playwright E2E: 스코프 → 대상 → 스캔 → 결과 |
 | **3** | 변화 감지(diff), Changes 화면, 정기 스캔(beat), 위험 점수, CSV/PDF 내보내기, Slack 알림 | 두 번째 스캔에서 new_port, resolved가 기록됨 |
 | **4** | AWS 연동: AssumeRole(읽기 전용)로 EC2/EIP/ELB/CloudFront/APIGW/RDS/S3/SG/Route53 수집, IP와 리소스 매핑, SG 노출과 실제 스캔 결과 상관 분석, Prowler 통합 | 공인 IP가 리소스 ARN과 태그로 표시됨 |

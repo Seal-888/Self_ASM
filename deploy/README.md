@@ -1,6 +1,6 @@
 # 배포 가이드: 스캐너 전용 EC2
 
-> Phase 0 기준 초안입니다. Phase 1에서 스캐너 설치를 검증한 뒤 보완합니다.
+> Phase 1 기준. worker 이미지는 스캐너 4종을 Go 소스로 빌드하므로 첫 빌드에 5~10분 걸립니다(이후에는 캐시).
 
 ## 1. 인프라
 | 항목 | 권장값 |
@@ -29,7 +29,17 @@ aws ssm start-session --target <instance-id> \
 ```
 접속 후 브라우저에서 http://127.0.0.1:8080 을 엽니다.
 
-## 4. 운영 메모
+## 4. 네트워크 요구사항 (스캐너 EC2 아웃바운드)
+| 용도 | 대상 |
+|---|---|
+| 이미지 빌드 | Docker Hub, PyPI, archive.ubuntu.com, proxy.golang.org, sum.golang.org |
+| nuclei 템플릿 업데이트 (워커 기동 시) | api.github.com, github.com, objects.githubusercontent.com |
+| 스캔 | 스코프에 등록한 대상 대역 |
+
+템플릿을 업데이트할 수 없는 환경이면 `NUCLEI_AUTO_UPDATE_TEMPLATES=false`로 두고, `nuclei-templates` 볼륨에 템플릿을 직접 넣으세요.
+템플릿이 없어도 quick 스캔과 자체 규칙은 동작합니다.
+
+## 5. 운영 메모
 - AWS 침투 테스트 정책: 자기 계정 리소스 대상 포트/취약점 스캔은 대부분 사전 승인이 필요 없지만, DoS와 과도한 트래픽은 금지입니다. 최신 정책을 확인하세요.
 - 스캐너 EIP를 보안팀과 공유해서 GuardDuty나 WAF 알람의 오탐을 줄이세요.
 - 백업: `docker compose exec postgres pg_dump -U asm asm > backup.sql` (Phase 3에서 자동화)

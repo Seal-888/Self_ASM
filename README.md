@@ -35,6 +35,48 @@ uvicorn app.main:app --reload       # DATABASE_URL, REDIS_URL, ADMIN_TOKEN 환�
 cd frontend && npm ci && npm run dev
 ```
 
+## API로 스캔하기 (Phase 1)
+
+```bash
+export ASM=http://127.0.0.1:8080 TOKEN=<ADMIN_TOKEN>
+H="Authorization: Bearer $TOKEN"
+
+# 1) 스캔해도 되는 범위를 스코프에 등록 (소유하거나 승인받은 대역만)
+curl -s -H "$H" -H 'Content-Type: application/json' -d '{"cidr":"203.0.113.0/24","type":"allow"}' $ASM/api/v1/scope
+
+# 2) 대상 등록 (스코프 밖이면 422 + 사유)
+curl -s -H "$H" -H 'Content-Type: application/json' -d '{"value":"203.0.113.0/28","label":"prod-web"}' $ASM/api/v1/targets
+
+# 3) 스캔 요청 → 진행률 조회
+curl -s -H "$H" -H 'Content-Type: application/json' -d '{"target_id":1,"profile":"quick"}' $ASM/api/v1/scans
+curl -s -H "$H" $ASM/api/v1/scans/1
+
+# 4) 결과
+curl -s -H "$H" "$ASM/api/v1/hosts?sort=risk"
+curl -s -H "$H" "$ASM/api/v1/findings?severity=critical&severity=high&status=open"
+```
+
+API 전체 목록은 [ARCHITECTURE.md §4.6](docs/ARCHITECTURE.md)과 dev 모드의 `/api/docs`에 있습니다.
+
+### 랩으로 직접 확인하기
+의도적으로 취약한 대상 3개를 띄워 실제 스캐너로 전체 흐름을 볼 수 있습니다. 사설 대역 스캔이 허용되므로 운영 환경에서는 쓰지 마세요.
+
+```bash
+./deploy/lab/gen-certs.sh
+docker compose -f docker-compose.yml -f deploy/lab/docker-compose.lab.yml up -d --build
+# 스코프 172.30.0.0/24 allow → 대상 172.30.0.8/29 → quick 또는 standard 스캔
+```
+
+## 테스트
+
+```bash
+cd backend && . .venv/bin/activate
+# PostgreSQL이 필요한 테스트용 DB
+docker run -d --name asm-testdb -e POSTGRES_USER=asm -e POSTGRES_PASSWORD=test -e POSTGRES_DB=asm_test -p 127.0.0.1:55432:5432 postgres:16-alpine
+TEST_DATABASE_URL=postgresql+psycopg://asm:test@127.0.0.1:55432/asm_test pytest
+```
+`TEST_DATABASE_URL`이 없으면 DB 테스트는 건너뛰고 순수 단위 테스트만 실행합니다.
+
 ## 현재 상태
 
-Phase 0(뼈대)이 완료된 상태입니다. 로드맵은 [ARCHITECTURE.md §7](docs/ARCHITECTURE.md#7-phase-로드맵)에 있습니다.
+Phase 1(스캔 엔진과 API)까지 완료했습니다. 로드맵은 [ARCHITECTURE.md §7](docs/ARCHITECTURE.md#7-phase-로드맵)에 있습니다.

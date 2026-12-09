@@ -45,15 +45,15 @@
 - **이유**: localStorage보다 노출 기간이 짧다. 엄격한 CSP(`script-src 'self'`)로 XSS 위험을 줄인다.
   Phase 5에서 OIDC Authorization Code + PKCE로 바꾸고, 가능하면 BFF와 httpOnly 쿠키로 옮긴다.
 
-### D-009. worker 컨테이너 권한
-- **결정**: `cap_drop: [ALL]` 후 `NET_RAW`, `NET_ADMIN`만 추가한다. `privileged`나 host network는 쓰지 않는다.
-- **이유**: naabu SYN 스캔에 raw socket이 필요하다. 그 외 권한은 필요 없다.
-- **참고**: Phase 1에서 SYN 스캔이 컨테이너 NAT 때문에 불안정하면 connect 스캔(`-s c`)으로 대체하는 옵션을 둔다.
+### D-009. worker 컨테이너 권한 *(Phase 1에서 변경)*
+- **결정**: naabu는 TCP connect 스캔(`-s c`), nmap은 `-sT`를 기본으로 쓴다. worker는 `cap_drop: [ALL]`과 `no-new-privileges`로 **추가 권한 없이** non-root(uid 10001)로 실행한다.
+- **이유**: SYN 스캔에는 raw socket(NET_RAW)이 필요하다. 그런데 non-root 프로세스가 그 권한을 쓰려면 바이너리에 file capability(setcap)를 붙여야 한다.
+  /22 이하 대역에서는 connect 스캔도 충분히 빠르다. 랩에서 IP 6개 × 포트 100여 개를 3초 안에 끝냈다.
+- **SYN 스캔이 필요하면**: `NAABU_SCAN_TYPE=s`로 바꾸고, worker 이미지에서 `setcap cap_net_raw+ep /usr/local/bin/naabu`를 적용한 뒤 compose에 `cap_add: [NET_RAW]`를 추가한다.
 
-### D-010. 스캐너 바이너리 설치 방식
-- **결정**: nmap은 배포판 패키지로 설치한다. naabu, httpx, tlsx, nuclei는 GitHub 공식 릴리스 zip을 **버전 고정 + SHA256 검증**으로 설치한다(Phase 1).
-  nuclei 템플릿은 이미지에 굽지 않고 볼륨에 두고 `nuclei -update-templates`로 갱신한다.
-- **이유**: 재현 가능한 빌드와 공급망 무결성. 템플릿은 자주 바뀌므로 이미지 재빌드와 분리한다.
+### D-010. 스캐너 바이너리 설치 방식 *(D-013으로 대체)*
+- 원래 계획은 GitHub 릴리스 zip + SHA256이었다. 결정이 바뀐 경위는 D-013에 있다.
+- nuclei 템플릿은 이미지에 굽지 않고 볼륨(`nuclei-templates`)에 둔다. 워커가 기동할 때 `nuclei -update-templates`로 갱신한다(`NUCLEI_AUTO_UPDATE_TEMPLATES`).
 
 ### D-011. 의존성 고정
 - **결정**: `requirements.in`(직접 의존성) → `requirements.txt`(pip freeze로 전체 고정). 프론트는 `package-lock.json`.
@@ -62,3 +62,82 @@
 ### D-012. 테스트 클라이언트: httpx2
 - **맥락**: 현재 Starlette는 `httpx` 기반 TestClient에 지원 중단 경고를 내고 `httpx2`를 권장한다.
 - **결정**: 개발 의존성은 `httpx2`를 쓴다. 런타임 의존성에는 HTTP 클라이언트를 넣지 않는다.
+
+### D-013. ProjectDiscovery 도구는 Go 소스 빌드 (사용자 승인)
+- **맥락**: 개발 세션의 네트워크 정책이 GitHub 릴리스 다운로드를 막았다. git 읽기와 Go 모듈 프록시는 허용되어 있었다.
+- **결정**: Dockerfile `pdtools` 단계에서 `go install <module>@<고정 버전>`으로 빌드한다. Go 툴체인도 `GOTOOLCHAIN=go1.27.5`로 고정한다.
+  고정 버전은 naabu v2.8.0, httpx v1.13.1, tlsx v1.5.2, nuclei v3.11.1이다.
+- **무결성**: Go 모듈 다운로드는 `sum.golang.org` 투명성 로그로 해시가 검증되므로 변조되면 빌드가 실패한다.
+  릴리스 바이너리 + SHA256과 같은 수준이고, 빌드 재현성은 오히려 높다(같은 소스, 같은 툴체인).
+- **대가**: worker 이미지 빌드 시간이 몇 분 늘어난다. 실행 이미지에는 바이너리만 복사하므로 크기에는 영향이 없다.
+- **업그레이드**: `backend/Dockerfile`의 `*_VERSION` ARG만 바꾸고, 파서 fixture 테스트를 새 버전 출력으로 다시 확인한다.
+
+### D-014. worker 베이스 이미지: Ubuntu 24.04
+- **결정**: api/beat는 `python:3.12-slim`, worker는 `ubuntu:24.04`(Python 3.12, nmap 7.94, libpcap)을 쓴다.
+- **이유**: 실행 위치(D-001) EC2와 같은 배포판이다. 개발 세션에서 Debian 미러가 막혀 있었던 것도 이유다.
+  Ubuntu 24.04의 기본 Python이 3.12라서 스택 요구사항도 그대로 지킨다.
+
+### D-015. API 경로는 `/api/v1/*`
+- **맥락**: Phase 1 프롬프트는 `/api/scope`, `/ws/scans/{id}`처럼 버전 없는 경로를 적었다.
+- **결정**: Phase 0에서 정한 `/api/v1` 접두어를 유지한다. 실제 경로는 `/api/v1/scope`와 `/api/v1/ws/scans/{id}`다.
+- **이유**: 인증 dependency가 라우터 단위(`/api/v1`)로 걸려 있다. 버전 접두어가 있으면 Phase 5에서 API가 깨지지 않게 바꾸기도 쉽다.
+  WebSocket도 `/api` 아래에 두면 nginx 프록시 규칙 하나로 처리된다.
+
+### D-016. 프로파일별 포트 목록은 직접 관리
+- **결정**: naabu의 `-top-ports` 대신 명시적인 포트 목록을 넘긴다.
+  quick은 큐레이션 목록(~100개) ∪ 규칙 감시 포트, standard는 nmap-services 빈도 상위 1000 ∪ quick, deep은 전체다.
+- **이유**:
+  1. naabu top-100에는 6379, 27017, 9200, 2375, 10250 같은 **Critical 규칙 포트가 빠져 있다**.
+  2. 확인한 포트 범위를 정확히 알아야 "이번 스캔에서 닫힌 포트"를 판정할 수 있다. quick으로 확인하지 않은 포트를 closed로 바꾸면 안 된다.
+- 규칙 파일에 `open_port` 규칙을 추가하면 그 포트는 자동으로 모든 프로파일에 들어간다.
+
+### D-017. nuclei 실행 정책
+- **결정**: 한 번에 `-severity info,low,medium,high,critical`로 실행한다. 결과 중 info는 `NUCLEI_KEEP_INFO_TAGS`(기본 `panel,eol`) 태그가 붙은 것만 보관한다.
+  `-exclude-tags`에 intrusive, dos, fuzz가 빠지면 코드가 실행을 거부한다. `-no-interactsh`(외부 OAST 서버 사용 안 함)와 `-omit-raw`(요청/응답 원문 미보관)를 쓴다.
+- **근거(랩 측정)**: 대상 4개 기준으로 info 포함 5분 52초, low 이상만 4분 44초였다. 추가 비용이 25%라서 두 번 나눠 돌리는 것보다 낫다.
+  info 53건 중 대부분은 tech-detect, missing-headers 같은 노이즈였다.
+- 관리자 패널(nuclei `panel` 태그, info)은 규칙 엔진의 `admin-panel-exposed`가 High로 올린다.
+- **소요 시간(랩 실측)**: 기본값 `NUCLEI_RATE_LIMIT=50`으로 입력 4개(URL 3 + host:port 1)에 약 19분이 걸렸다.
+  nuclei 시간은 입력 수에 거의 비례하므로, /22 전체를 standard로 돌리는 것은 정기(야간) 스캔용이다. 빠른 확인은 quick(랩 20초)을 쓴다.
+- nuclei 결과는 실행마다 조금씩 다를 수 있다. 랩에서 `self-signed-ssl`이 한 번은 나오고 한 번은 안 나왔다.
+  그래서 핵심 판정(자체서명, 만료, TLS 버전, 포트 노출)은 결정적인 자체 규칙이 맡고, nuclei는 보강용으로 쓴다.
+
+### D-018. 스코프와 대상 입력 규칙
+- allow 규칙은 IPv4 /8, IPv6 /16보다 넓을 수 없다(`0.0.0.0/0` allow 같은 실수 방지). deny는 제한하지 않는다.
+- 호스트 비트가 켜진 CIDR(`1.2.3.4/24`)은 자동으로 고치지 않고 거부한다(의도가 모호함). 단일 IP는 `/32`, `/128`로 정규화한다.
+- 비공인 대역은 `ipaddress.is_private` 대신 **IANA special-purpose 목록을 명시**해서 판정한다(Python 버전마다 판정이 다름).
+  대상이 그 대역과 **겹치기만 해도** 거부한다. IPv4-mapped IPv6(`::ffff:10.0.0.1`) 같은 우회 표기도 막는다.
+- 대상은 allow 규칙들의 **합집합**에 완전히 포함되어야 한다(인접한 /24 두 개로 /23 허용 가능). deny와 일부라도 겹치면 대상 전체를 거부한다.
+- Worker는 스캔 시점에 **IP 단위로** 다시 판정한다. 대상 등록 뒤에 추가된 deny 규칙에 걸린 IP는 빼고 스캔하며, 그 사실을 감사 로그(`scan.targets_dropped`)에 남긴다.
+
+### D-019. WebSocket 인증
+- 브라우저 WebSocket API는 헤더를 설정할 수 없다. 그래서 (1) `Authorization` 헤더(비브라우저 클라이언트) 또는 (2) 연결 직후 첫 메시지 `{"token": "..."}`로 인증한다.
+  URL 쿼리스트링 토큰은 프록시와 접근 로그에 남으므로 지원하지 않는다.
+- HTTP와 WS 모두 `authenticate_token()` 하나로 검증한다(Phase 5에서 함께 교체).
+
+### D-020. nmap은 XML 출력
+- nmap에는 JSON 출력 모드가 없어서 `-oX -`(stdout XML)를 파싱한다. 나머지 네 도구는 JSON Lines다.
+
+### D-021. Finding 생명주기
+- fingerprint는 `sha256(ip|port|source|rule_id|위치)`다. 같은 문제는 스캔이 반복돼도 한 행으로 upsert된다(`last_seen` 갱신).
+- 사용자가 `fixed`로 바꿨는데 다시 발견되면 자동으로 `open`으로 재오픈한다(회귀). `accepted`(위험 수용)는 유지한다.
+- 스캔에서 더 이상 보이지 않는 finding을 자동으로 닫는 처리는 Phase 3의 diff에서 한다.
+
+### D-022. 위험 점수 (MVP)
+- 호스트 점수 = Σ(open finding 가중치)이고 상한은 100이다. 가중치는 critical 40, high 20, medium 8, low 3, info 0이다.
+  Finding 상태를 바꾸면 즉시 다시 계산한다. Phase 3에서 노출 포트 가중치를 추가해 고도화한다.
+
+### D-023. 대상당 동시 스캔 1개, 협조적 취소
+- 같은 대상에 queued/running 스캔이 있으면 새 스캔 요청은 409다(대상 행 잠금으로 경쟁 상태 방지).
+- 취소: queued는 즉시 `cancelled`로 바꾸고 Celery revoke한다. running은 Redis 취소 플래그를 세우면 워커가 1초 안에 감지하고
+  실행 중인 도구 프로세스를 kill한 뒤 `cancelled`로 끝낸다. 그때까지 수집한 결과는 보존한다.
+  Celery `terminate=True`는 하위 프로세스(nmap 등)를 남기므로 쓰지 않는다.
+
+### D-024. 외부 도구 실행 시 stdin은 항상 닫는다
+- ProjectDiscovery 도구는 stdin이 TTY가 아니면 stdin에서 대상을 읽으려고 대기한다. 개발 중 naabu가 무한 대기했다.
+  `run_tool`은 입력이 없으면 stdin을 `/dev/null`로 연결한다. 이 동작은 회귀 테스트로 고정했다.
+
+### D-025. nuclei 결과의 고유 키에 matcher 포함
+- 한 템플릿이 매처별로 여러 결과를 낸다. 예를 들어 `weak-cipher-suites`는 `tls-1.0`과 `tls-1.1`을 따로 낸다.
+  고유 키가 `위치`만이면 두 결과가 한 행으로 합쳐져 앞의 증거를 덮어쓴다(실제 스캔에서 발견).
+  그래서 고유 키는 `matched-at|matcher-name`으로 하고, 제목에 `(matcher)`를 붙인다.
