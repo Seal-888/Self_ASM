@@ -32,6 +32,20 @@ class Settings(BaseSettings):
     nuclei_rate_limit: int = Field(default=50, ge=1, le=1000)
     nuclei_concurrency: int = Field(default=10, ge=1, le=100)
     nuclei_exclude_tags: str = "intrusive,dos,fuzz"
+    # info 심각도 결과 중 이 태그가 붙은 것만 보관 (나머지 info는 노이즈로 버림)
+    nuclei_keep_info_tags: str = "panel,eol"
+    nuclei_templates_dir: str | None = None
+
+    # naabu 스캔 방식: c = TCP connect (권한 불필요, 기본), s = SYN (NET_RAW 필요)
+    naabu_scan_type: Literal["c", "s"] = "c"
+    nmap_services_path: str = "/usr/share/nmap/nmap-services"
+
+    # 단계별 타임아웃(초)
+    timeout_naabu_s: int = Field(default=3600, ge=10)
+    timeout_nmap_per_host_s: int = Field(default=600, ge=10)
+    timeout_httpx_s: int = Field(default=1800, ge=10)
+    timeout_tlsx_s: int = Field(default=1800, ge=10)
+    timeout_nuclei_s: int = Field(default=3600, ge=10)
 
     @field_validator("admin_token")
     @classmethod
@@ -45,7 +59,15 @@ class Settings(BaseSettings):
 
     @property
     def nuclei_excluded_tags(self) -> list[str]:
-        return [t.strip() for t in self.nuclei_exclude_tags.split(",") if t.strip()]
+        return _csv(self.nuclei_exclude_tags)
+
+    @property
+    def nuclei_info_tags_to_keep(self) -> set[str]:
+        return set(_csv(self.nuclei_keep_info_tags))
+
+
+def _csv(value: str) -> list[str]:
+    return [t.strip() for t in value.split(",") if t.strip()]
 
 
 @lru_cache

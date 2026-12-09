@@ -6,10 +6,10 @@ anyio==4.16.0
 billiard==4.3.2
 celery==5.7.0
 certifi==2026.11.20
-click==8.5.1
 click-didyoumean==0.3.1
 click-plugins==1.1.1.2
 click-repl==0.4.1
+click==8.5.1
 fastapi==0.166.0
 h11==0.16.0
 httptools==0.9.0
@@ -20,10 +20,10 @@ MarkupSafe==3.0.4
 opentelemetry-api==1.46.1
 packaging==26.3
 prompt_toolkit==3.0.53
-psycopg==3.3.10
 psycopg-binary==3.3.10
-pydantic==2.14.4
+psycopg==3.3.10
 pydantic-settings==2.16.4
+pydantic==2.14.4
 pydantic_core==2.50.5
 Pygments==2.21.0
 python-dateutil==2.9.0.post0

@@ -6,3 +6,5 @@ pytest==9.2.0
 ruff==0.17.6
 httpcore2==2.18.1
 truststore==0.10.5
+fakeredis==2.41.0
+sortedcontainers==2.4.0

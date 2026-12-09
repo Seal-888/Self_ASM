@@ -8,12 +8,16 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [tool.ruff]
-line-length = 120
+line-length = 140
 target-version = "py312"
+extend-exclude = ["migrations/versions"]  # Alembic 자동 생성 파일
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "S", "UP"]
-ignore = ["S101"]
+ignore = ["S101", "UP046"]  # UP046: pydantic Generic 모델은 Generic[T] 표기 유지
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Query", "fastapi.Depends"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106"]
