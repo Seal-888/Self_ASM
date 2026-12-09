@@ -65,6 +65,7 @@ def test_report_html_and_pdf(scanned, db, enqueued):
     assert f"스캔 요약 리포트 #{scan['id']}" in html and "172.30.0.8/29" in html
     assert "데이터베이스/캐시 서비스가 인터넷에 노출됨" in html and "첫 스캔(기준선)" in html
     assert "<script" not in html
+    assert "default-src 'none'" in r.headers["content-security-policy"] and "sandbox" in r.headers["content-security-policy"]
 
     # worker가 스캔 직후 PDF 생성
     assert api.get(f"/api/v1/scans/{scan['id']}/report").json()["status"] == "ready"

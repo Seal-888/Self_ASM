@@ -190,7 +190,9 @@ def _terminal_job(db, scan_id: int) -> ScanJob:
 @router.get("/{scan_id}/report.html", response_class=HTMLResponse, responses={200: {"content": {"text/html": {}}}})
 def report_html(scan_id: int, db: DB, settings: AppSettings) -> HTMLResponse:
     job = _terminal_job(db, scan_id)
-    return HTMLResponse(render_scan_report(db, job, settings), headers={"Cache-Control": "no-store"})
+    # 스캔 결과(외부 서버가 준 제목·배너)를 담으므로, 이스케이프에 더해 스크립트 실행을 원천 차단한다
+    csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+    return HTMLResponse(render_scan_report(db, job, settings), headers={"Cache-Control": "no-store", "Content-Security-Policy": csp})
 
 
 @router.get("/{scan_id}/report", response_model=ReportStatus)
