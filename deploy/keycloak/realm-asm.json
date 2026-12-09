@@ -1,0 +1,129 @@
+{
+  "realm": "asm",
+  "enabled": true,
+  "displayName": "AWS ASM (lab)",
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "clients": [
+    {
+      "clientId": "${ASM_OIDC_CLIENT_ID:asm-web}",
+      "name": "AWS ASM dashboard (SPA)",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "${ASM_WEB_URL:http://localhost:8080}/auth/callback"
+      ],
+      "webOrigins": [
+        "${ASM_WEB_URL:http://localhost:8080}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${ASM_WEB_URL:http://localhost:8080}/login"
+      },
+      "defaultClientScopes": [
+        "web-origins",
+        "profile",
+        "email",
+        "basic"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "protocolMappers": [
+        {
+          "name": "asm-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "${ASM_OIDC_AUDIENCE:asm-api}",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "11111111-1111-4111-8111-000000000001",
+      "username": "asm-admin",
+      "email": "admin@asm.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "ASM",
+      "lastName": "Admin",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${ASM_LAB_USER_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "11111111-1111-4111-8111-000000000002",
+      "username": "asm-operator",
+      "email": "operator@asm.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "ASM",
+      "lastName": "Operator",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${ASM_LAB_USER_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "11111111-1111-4111-8111-000000000003",
+      "username": "asm-viewer",
+      "email": "viewer@asm.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "ASM",
+      "lastName": "Viewer",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${ASM_LAB_USER_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "11111111-1111-4111-8111-000000000004",
+      "username": "asm-newbie",
+      "email": "newbie@asm.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "New",
+      "lastName": "User",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${ASM_LAB_USER_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

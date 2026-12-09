@@ -4,7 +4,16 @@ name: aws-asm
 
 x-backend-env: &backend-env
   ASM_ENV: ${ASM_ENV:-dev}
-  ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+  # 인증 (Phase 5): OIDC가 기본, ADMIN_TOKEN은 break-glass 전용 (docs/DECISIONS.md D-049, D-050)
+  ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+  BREAK_GLASS_ENABLED: ${BREAK_GLASS_ENABLED:-true}
+  OIDC_ISSUER: ${OIDC_ISSUER:-}
+  OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+  OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+  OIDC_AUDIENCE_CLAIM: ${OIDC_AUDIENCE_CLAIM:-aud}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_SCOPE: ${OIDC_SCOPE:-openid profile email}
+  OIDC_INITIAL_ADMINS: ${OIDC_INITIAL_ADMINS:-}
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
   REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
   SCAN_MAX_IPV4_PREFIX: ${SCAN_MAX_IPV4_PREFIX:-22}
@@ -114,9 +123,47 @@ services:
     restart: unless-stopped
     ports:
       - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8080}:8080"
+    environment:
+      # 외부 IdP(Cognito 등)의 토큰·메타데이터 주소를 CSP connect-src에 추가 (공백 구분). Keycloak 옵션은 같은 출처라 불필요.
+      CSP_CONNECT_EXTRA: ${CSP_CONNECT_EXTRA:-}
     depends_on:
       api: { condition: service_healthy }
     networks: [frontend]
+
+  # ── 선택: Keycloak (OIDC IdP). `docker compose --profile keycloak up -d` ──
+  # 대시보드와 같은 출처의 /idp/ 경로로 프록시된다 (frontend nginx). 관리 콘솔은 KEYCLOAK_ADMIN_PORT(로컬)로만.
+  # start-dev(내장 DB)는 랩·평가용이다. 운영은 별도 Keycloak(외부 DB, TLS) 또는 Cognito를 쓴다 (deploy/README.md 7절).
+  keycloak:
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.4}
+    profiles: ["keycloak"]
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-kcadmin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      KC_HTTP_RELATIVE_PATH: /idp
+      KC_HOSTNAME: ${ASM_WEB_URL:-http://localhost:8080}/idp
+      KC_HOSTNAME_ADMIN: http://localhost:${KEYCLOAK_ADMIN_PORT:-8081}/idp
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      # realm-asm.json의 ${...} 자리표시자
+      ASM_WEB_URL: ${ASM_WEB_URL:-http://localhost:8080}
+      ASM_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-asm-web}
+      ASM_OIDC_AUDIENCE: ${OIDC_AUDIENCE:-asm-api}
+      ASM_LAB_USER_PASSWORD: ${KEYCLOAK_LAB_USER_PASSWORD:-}
+    volumes:
+      - ./deploy/keycloak/realm-asm.json:/opt/keycloak/data/import/realm-asm.json:ro
+      - keycloak-data:/opt/keycloak/data
+    ports:
+      - "127.0.0.1:${KEYCLOAK_ADMIN_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /idp/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    networks: [backend, frontend]
 
 networks:
   backend:
@@ -126,3 +173,4 @@ volumes:
   pgdata:
   redisdata:
   nuclei-templates:
+  keycloak-data:

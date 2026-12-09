@@ -61,3 +61,47 @@ ASM worker가 대상 계정의 읽기 전용 역할을 AssumeRole 합니다 (doc
 4. EC2가 아닌 곳에서 돌리면 `.env`에 `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`(sts:AssumeRole 권한만 가진 키)를 넣습니다. 값은 worker 컨테이너에만 전달됩니다.
 
 worker 이미지는 Prowler 전용 venv(`/opt/prowler`)를 포함해 커집니다(docs/DECISIONS.md D-047).
+
+## 7. SSO (OIDC, Phase 5)
+API는 OIDC 액세스 토큰(JWT)을 검증하고, 대시보드는 Authorization Code + PKCE로 로그인합니다 (docs/DECISIONS.md D-049~D-052).
+역할과 팀은 앱의 **Users & Teams** 화면에서 관리자가 지정합니다. ADMIN_TOKEN은 비상 접근(break-glass) 전용입니다.
+
+**공통 규칙**
+- 대시보드는 `ASM_WEB_URL`(IdP에 등록한 리다이렉트 주소)과 정확히 같은 주소로 접속합니다. 다른 호스트명으로 들어오면 SSO가 동작하지 않습니다.
+- 첫 관리자: `OIDC_INITIAL_ADMINS=<이메일>`(IdP가 email_verified=true로 주는 경우만, 첫 로그인 때만) 또는 비상 접근 토큰으로 들어가 지정.
+- IdP가 안정적으로 운영되면 `BREAK_GLASS_ENABLED=false`를 검토하세요. 켜 두는 경우 ADMIN_TOKEN은 금고에 보관하고, 감사 로그의 `auth.break_glass`를 모니터링합니다.
+
+### 7.1 Keycloak (compose 옵션, 랩·평가용)
+```bash
+# .env
+OIDC_ISSUER=http://localhost:8080/idp/realms/asm
+OIDC_JWKS_URL=http://keycloak:8080/idp/realms/asm/protocol/openid-connect/certs
+OIDC_AUDIENCE=asm-api
+OIDC_CLIENT_ID=asm-web
+OIDC_INITIAL_ADMINS=admin@asm.local
+ASM_WEB_URL=http://localhost:8080
+KEYCLOAK_ADMIN_PASSWORD=<임의 값>
+KEYCLOAK_LAB_USER_PASSWORD=<임의 값>
+
+docker compose --profile keycloak up -d --build
+```
+- Keycloak은 대시보드와 같은 출처의 `/idp/`로 프록시됩니다. 관리 콘솔은 `http://localhost:8081/idp/admin`(로컬 바인딩)에서만 엽니다.
+- `start-dev`(내장 DB) 모드이므로 운영에 쓰지 마세요. 운영은 외부 DB와 TLS를 갖춘 별도 Keycloak을 두고, realm 파일(`deploy/keycloak/realm-asm.json`)의 클라이언트 설정(공개 클라이언트, PKCE S256, audience 매퍼)만 옮기면 됩니다.
+- quay.io에 닿지 않는 환경이면 `KEYCLOAK_IMAGE=keycloak/keycloak:26.4`(Docker Hub 미러).
+
+### 7.2 Amazon Cognito (설정만 지원, 실제 환경에서 검증 안 됨)
+1. 사용자 풀 + 앱 클라이언트 생성: **클라이언트 시크릿 없음**, 허용 OAuth 흐름 Authorization code grant, 범위 `openid email profile`,
+   콜백 URL `https://<대시보드>/auth/callback`, 로그아웃 URL `https://<대시보드>/login`. 호스팅 UI(도메인)를 켭니다.
+2. `.env`
+   ```bash
+   OIDC_ISSUER=https://cognito-idp.<region>.amazonaws.com/<user-pool-id>
+   OIDC_AUDIENCE=<앱 클라이언트 ID>
+   OIDC_AUDIENCE_CLAIM=client_id      # Cognito 액세스 토큰에는 aud가 없고 client_id가 있다
+   OIDC_CLIENT_ID=<앱 클라이언트 ID>
+   OIDC_SCOPE=openid email profile
+   ASM_WEB_URL=https://<대시보드>
+   CSP_CONNECT_EXTRA=https://cognito-idp.<region>.amazonaws.com https://<domain>.auth.<region>.amazoncognito.com
+   ```
+   `OIDC_JWKS_URL`은 비워 두면 discovery 문서에서 찾습니다(API 컨테이너가 인터넷의 Cognito에 닿아야 함).
+3. 주의: Cognito **액세스 토큰에는 email claim이 없습니다**. 그래서 사용자 목록·감사 로그에 이메일 대신 `username`(또는 sub)이 보이고, `OIDC_INITIAL_ADMINS`는 동작하지 않습니다.
+   첫 관리자는 비상 접근 토큰으로 들어가 지정하세요. (미검증 항목: 실제 Cognito 토큰 형식, 로그아웃 엔드포인트 동작)

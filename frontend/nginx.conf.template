@@ -1,0 +1,52 @@
+# envsubst 템플릿 (nginx 이미지 entrypoint가 /etc/nginx/templates/*.template → conf.d로 렌더링).
+# ${CSP_CONNECT_EXTRA}만 치환된다 (정의된 환경 변수만 치환하므로 nginx 변수는 그대로).
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+    root /usr/share/nginx/html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: ${CSP_CONNECT_EXTRA}; frame-ancestors 'none'" always;
+
+    client_max_body_size 1m;
+
+    location ~ ^/(api|healthz|readyz)(/|$) {
+        proxy_pass http://api:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Phase 1: 스캔 진행률 WebSocket
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $http_connection;
+    }
+
+    # 선택: Keycloak(OIDC IdP)을 같은 출처로 노출 (docker compose --profile keycloak). 없으면 502.
+    # 관리 콘솔은 대시보드 출처로 내보내지 않는다.
+    location ^~ /idp/admin/ {
+        return 404;
+    }
+    location ^~ /idp/ {
+        resolver 127.0.0.11 valid=30s ipv6=off;
+        set $idp_upstream http://keycloak:8080;
+        proxy_pass $idp_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_buffer_size 16k;
+        proxy_buffers 8 16k;
+        # 로그인 페이지는 Keycloak이 자체 CSP/X-Frame-Options를 보낸다 (위 서버 레벨 헤더를 상속하지 않게 여기서 지정)
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+}
