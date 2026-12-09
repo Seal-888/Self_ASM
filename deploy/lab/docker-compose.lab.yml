@@ -1,0 +1,41 @@
+# 검증용 랩. 실제 스캐너로 파이프라인 전체를 돌려보기 위한 의도적으로 취약한 대상들.
+# ⚠️ 운영 환경에서 사용 금지. 사설 대역 스캔을 허용(SCAN_ALLOW_PRIVATE=true)한다.
+#
+#   ./deploy/lab/gen-certs.sh
+#   docker compose -f docker-compose.yml -f deploy/lab/docker-compose.lab.yml up -d --build
+#   스코프 allow 172.30.0.0/24 등록 → 대상 172.30.0.0/28 → quick 스캔
+services:
+  api:
+    environment:
+      SCAN_ALLOW_PRIVATE: "true"
+  worker:
+    environment:
+      SCAN_ALLOW_PRIVATE: "true"
+    networks: [backend, lab]
+
+  lab-web:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./deploy/lab/nginx-tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/lab/certs:/etc/nginx/certs:ro
+    networks:
+      lab: { ipv4_address: 172.30.0.10 }
+
+  lab-http:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./deploy/lab/nginx-http.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      lab: { ipv4_address: 172.30.0.11 }
+
+  lab-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--protected-mode", "no"]
+    networks:
+      lab: { ipv4_address: 172.30.0.12 }
+
+networks:
+  lab:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
