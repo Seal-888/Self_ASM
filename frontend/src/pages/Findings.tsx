@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../auth";
 import { useEffect, useState } from "react";
 import { api, unwrap } from "../api/client";
 import type { Finding, FindingStatus } from "../api/types";
@@ -145,6 +146,7 @@ function SortHeader({ k, children }: { k: SortKey; children: React.ReactNode }) 
 
 function FindingModal({ finding, onClose }: { finding: Finding; onClose: () => void }) {
   const qc = useQueryClient();
+  const canEdit = useAuth().can("operator");
   const [status, setStatus] = useState<FindingStatus>(finding.status as FindingStatus);
   const [note, setNote] = useState(finding.status_note ?? "");
   const patch = useMutation({
@@ -166,9 +168,11 @@ function FindingModal({ finding, onClose }: { finding: Finding; onClose: () => v
           <Button variant="ghost" onClick={onClose}>
             닫기
           </Button>
-          <Button variant="primary" busy={patch.isPending} disabled={!dirty} onClick={() => patch.mutate()}>
-            상태 저장
-          </Button>
+          {canEdit && (
+            <Button variant="primary" busy={patch.isPending} disabled={!dirty} onClick={() => patch.mutate()}>
+              상태 저장
+            </Button>
+          )}
         </>
       }
     >
@@ -208,7 +212,14 @@ function FindingModal({ finding, onClose }: { finding: Finding; onClose: () => v
           </dd>
         </dl>
 
-        <fieldset className="space-y-3 rounded-lg border border-slate-800 p-4">
+        {!canEdit && (
+          <p className="text-sm text-slate-400">
+            상태: <FindingStatusBadge status={finding.status} />
+            {finding.status_note && <span className="ml-2 text-slate-500">— {finding.status_note}</span>}
+            <span className="ml-2 text-xs text-slate-500">(상태 변경은 운영자 이상)</span>
+          </p>
+        )}
+        <fieldset className={cx("space-y-3 rounded-lg border border-slate-800 p-4", !canEdit && "hidden")}>
           <legend className="px-1 text-xs font-medium text-slate-300">상태 변경</legend>
           <div className="flex gap-2" role="radiogroup" aria-label="상태">
             {STATUSES.map((s) => (

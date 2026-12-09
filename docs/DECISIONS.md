@@ -385,3 +385,53 @@ score = max( 바닥값(open finding 중 최고 심각도), round(100 × (1 − e
 - `scripts/lab_seed_aws.py`가 EC2 + EIP `172.30.0.12`(랩 Redis 컨테이너 IP) + SG(6379, 22를 0.0.0.0/0에 개방)를 만든다. 스캔하면 6379는 "확인된 노출", 22는 "잠재 노출"이 된다.
   스크립트는 `AWS_ENDPOINT_URL`이 `http://moto`로 시작하지 않으면 실행을 거부한다(실제 AWS에 리소스를 만들지 않게). 인스턴스는 자동 공인 IP를 끈 서브넷에 띄운다(moto가 임의로 주는 공인 IP가 실제 인터넷 주소일 수 있어서).
 - 한계: moto는 실제 AWS의 권한 오류, 페이지 크기, 스로틀링, 일부 응답 필드를 완전히 재현하지 않는다. **실제 AWS 계정에서는 아직 돌려보지 않았다.**
+
+---
+
+## Phase 5: 인증·인가 고도화
+
+### D-049. OIDC: Keycloak 옵션 + Cognito 호환, SPA Authorization Code + PKCE
+- IdP는 **Keycloak**을 compose 옵션(`--profile keycloak`)으로 제공하고, 같은 코드로 Cognito도 쓸 수 있게 했다 (사용자 선택: "Keycloak 옵션", 라이브러리 "PyJWT[crypto] + oidc-client-ts" 승인).
+  Keycloak은 로컬에서 끝까지 확인할 수 있고, Cognito는 AWS 계정이 필요하다. **Cognito는 설정만 지원하고 실제로 돌려보지 않았다.**
+- 흐름: 브라우저가 IdP에서 직접 토큰을 받는다(공개 클라이언트, PKCE S256, client secret 없음). API는 Bearer 액세스 토큰만 검증한다(BFF·세션 쿠키 없음 → CSRF 표면 없음).
+  토큰은 메모리 + sessionStorage(탭을 닫으면 사라짐), 수명 5분(lab realm), refresh token으로 만료 60초 전 자동 갱신. WebSocket은 기존처럼 첫 메시지 `{"token"}`.
+- 검증(`app/core/security.py::OidcVerifier`): 헤더의 alg가 허용 목록(기본 RS256, 비대칭만 설정 가능. HS*·none은 설정에서도 거부)에 없으면 키를 찾기 전에 거부.
+  JWKS는 캐시(10분)하고 모르는 kid면 한 번 다시 받는다(키 롤오버). iss 정확히 일치, aud(Cognito는 `OIDC_AUDIENCE_CLAIM=client_id` + `token_use=access`), exp/iat/sub 필수, nbf, 시계 오차 30초.
+- `OIDC_ISSUER`(토큰의 iss = 브라우저가 보는 공개 주소)와 `OIDC_JWKS_URL`(API 컨테이너가 닿는 내부 주소)을 분리했다. 컨테이너에서 공개 주소에 닿지 않는 경우가 많아서다.
+- Keycloak 옵션은 대시보드와 **같은 출처의 `/idp/`** 로 프록시한다(frontend nginx). CSP `connect-src 'self'`를 그대로 유지하고 CORS 설정이 필요 없다. 관리 콘솔(`/idp/admin/`)은 이 경로로 내보내지 않고 `127.0.0.1:8081`로만 연다.
+  다른 출처의 IdP(Cognito)는 `CSP_CONNECT_EXTRA`로 connect-src에 추가한다. frontend nginx 설정은 이를 위해 envsubst 템플릿이 됐다.
+- 결과적으로 **대시보드는 `ASM_WEB_URL`과 같은 주소로 접속해야** SSO가 된다 (예: `localhost`와 `127.0.0.1`은 다른 출처).
+- Keycloak 랩 realm(`deploy/keycloak/realm-asm.json`): 공개 클라이언트 `asm-web`(PKCE 필수, direct grant 끔, fullScopeAllowed 끔), audience 매퍼로 `aud=asm-api` 추가(Keycloak 기본 aud는 `account`), 테스트 사용자 4명(id 고정).
+  비밀번호는 파일에 없고 `${ASM_LAB_USER_PASSWORD}` 자리표시자로 `.env`에서 넣는다. `start-dev`(내장 H2)이므로 운영용이 아니다.
+- 이미지: compose 기본은 공식 `quay.io/keycloak/keycloak:26.4`. 이 개발 샌드박스는 quay.io가 막혀 있어 같은 프로젝트의 Docker Hub 미러 `keycloak/keycloak:26.4`(`KEYCLOAK_IMAGE`)로 검증했다.
+
+### D-050. ADMIN_TOKEN은 break-glass 전용
+- ADMIN_TOKEN은 IdP 장애 등 비상시 관리자 접근용으로만 남겼다. 로그인 화면에서 접혀 있고, 사용 시 actor는 `break-glass`, auth_method는 `break_glass`.
+- 사용할 때마다 기록하면 로그가 넘치므로 **같은 IP에서 15분에 한 번** `auth.break_glass` 감사 로그와 WARNING 로그를 남긴다 (DB로 판단하므로 API 프로세스가 여럿이어도 동작).
+- `BREAK_GLASS_ENABLED=false`면 완전히 끈다(ADMIN_TOKEN 불필요). OIDC도 break-glass도 없으면 기동하지 않는다.
+- 기존 감사 로그 actor `admin`(Phase 1~4)은 그대로 두었다.
+
+### D-051. 인가는 앱 DB, 역할 3단계, 첫 로그인은 권한 없음
+- IdP는 인증만 한다. 역할·팀은 앱 DB(`users.role`, `team_members`)에 두고 관리자가 Users & Teams 화면에서 지정한다 (사용자 선택: "앱 DB + admin 화면"). IdP 그룹 매핑을 하지 않은 이유: IdP마다 claim 형식이 다르고, 권한 변경이 즉시 반영되어야 해서(토큰 만료를 기다리지 않음).
+- 사용자는 `(issuer, sub)`로 식별하고 첫 요청 때 만든다(`role=NULL` → `/me` 외 전부 403, UI는 "권한이 없습니다"). 프로필(email, name, username)은 토큰 값으로 갱신, `last_login_at`은 5분에 한 번만 쓴다.
+- 부트스트랩: `OIDC_INITIAL_ADMINS`의 이메일은 **첫 로그인 때만, email_verified=true일 때만** admin이 된다. 또는 break-glass로 들어가 지정한다.
+- 역할: viewer(조회) < operator(+ 스캔 실행·취소, 리포트 재생성, Finding 상태 변경) < admin(전체: 대상·스코프·설정·AWS·사용자/팀·감사 로그) (사용자 선택: "요청서대로").
+- 엔드포인트마다 `require_role(...)`(또는 `Viewer`/`Operator`/`Admin` 주석 타입)을 선언한다. `/me`만 `require_authenticated()`. 비활성 사용자는 모든 요청 403(`account_disabled`).
+- 관리자는 자기 자신의 역할을 낮추거나 비활성화할 수 없다(409, 마지막 관리자가 잠기는 사고 방지).
+- 권한 매트릭스 테스트(`tests/test_permissions.py`): OpenAPI의 모든 (메서드, 경로)가 MATRIX에 있어야 하고, 역할 없음/viewer/operator/admin/break-glass 토큰으로 전부 호출해 최소 역할 미만은 403, 이상은 403이 아님을 확인한다. 선언이 빠진 라우트는 "역할 없음" 행에서 잡힌다. WebSocket도 같은 검증(viewer 이상 + 팀 스코프).
+
+### D-052. 팀 스코프: 팀 소유 allow 규칙이 가시 범위
+- `scope_rules.owner_team_id`(→ teams, RESTRICT). NULL은 전역 규칙. 팀을 지우려면 그 팀 규칙을 먼저 지워야 한다(409).
+- 관리자가 아닌 사용자는 "자기 팀 allow 규칙 안에 있고 **어떤** deny 규칙(전역·다른 팀 포함)에도 걸리지 않는" 것만 본다 (`app/services/visibility.py`, SQL `<<=`/`&&`).
+  - 호스트·IP: `ip <<= 팀 allow AND NOT ip <<= deny`. 대상(CIDR): 대역 전체가 팀 allow 안이고 deny와 전혀 겹치지 않아야 한다.
+  - 적용: 대상, 스캔(목록·상세·취소·리포트·WebSocket·실행 요청), 호스트, finding(목록·상태 변경), 변화, 개요 숫자, CSV 내보내기, 스코프 목록(자기 팀 규칙만).
+  - 호스트 없는 AWS finding(Prowler)과 AWS 화면 전체는 관리자 전용.
+  - 범위 밖 객체는 **404**(존재 여부를 드러내지 않음).
+- 팀이 없거나 팀 allow가 없으면 아무것도 보이지 않는다(기본 거부).
+- 스캔 실행 시점의 스코프 강제(API 1차 + worker 2차, D-00x)는 전역 규칙 기준으로 그대로다. 팀 규칙도 allow 규칙이므로 스캔 허용 범위에 포함된다. 팀 가시성은 "누가 보고 요청할 수 있는가"만 정한다.
+- 팀 소속을 바꾸면 다음 요청부터 바로 반영된다(토큰에 팀을 넣지 않음).
+
+### D-053. 감사 로그 조회
+- `GET /audit-logs`(필터: actor 정확히 일치, action 접두어 — 와일드카드 이스케이프, object_type, object_id, since/until), `GET /audit-logs/facets`, `GET /export/audit.csv`(내보내기 자체도 `export.audit`로 기록). 전부 admin.
+- 새 감사 이벤트: `user.created`, `user.update`(바뀐 필드의 from/to), `team.create/update/delete`, `auth.break_glass`, `export.audit`. 스코프 생성·삭제 detail에 `owner_team_id` 추가.
+- actor는 OIDC 사용자의 이메일(없으면 username, sub). 사용자 이메일이 IdP에서 바뀌면 이후 로그의 actor도 바뀐다(과거 로그는 그대로).

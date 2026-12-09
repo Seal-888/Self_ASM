@@ -10,7 +10,7 @@ const shot = (name: string) => path.join(OUT, `${name}.png`);
 
 test("주요 화면 스크린샷", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByLabel("관리자 토큰")).toBeVisible();
+  await expect(page.getByRole("button", { name: "SSO로 로그인" })).toBeVisible();
   await page.screenshot({ path: shot("01-login") });
 
   await login(page);

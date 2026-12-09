@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../auth";
 import { useState } from "react";
 import { api, errorMessage, unwrap } from "../api/client";
 import { STAGES, STAGE_LABEL, TERMINAL, useScanStream } from "../api/hooks";
@@ -82,6 +83,7 @@ function StageList({ progress }: { progress: ScanProgress }) {
 
 function CancelButton({ scan }: { scan: Scan }) {
   const qc = useQueryClient();
+  const { can } = useAuth();
   const cancel = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/scans/{scan_id}/cancel", { params: { path: { scan_id: scan.id } } })),
     onSuccess: (s) => {
@@ -89,7 +91,7 @@ function CancelButton({ scan }: { scan: Scan }) {
       qc.invalidateQueries({ queryKey: ["scans"] });
     },
   });
-  if (TERMINAL.has(scan.status)) return null;
+  if (TERMINAL.has(scan.status) || !can("operator")) return null;
   return (
     <span className="inline-flex flex-col items-end gap-1">
       <Button
@@ -231,6 +233,7 @@ const REPORT_STATUS: Record<string, string> = { none: "없음", pending: "생성
 /** 스캔 요약 리포트. HTML은 sandbox iframe(스크립트 차단, 별도 origin)으로만 보여주고, PDF는 worker가 만든 파일을 받는다. */
 function ReportCard({ scan, status }: { scan: Scan; status: string }) {
   const qc = useQueryClient();
+  const { can } = useAuth();
   const [preview, setPreview] = useState<string | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<unknown>(null);
@@ -270,7 +273,7 @@ function ReportCard({ scan, status }: { scan: Scan; status: string }) {
             PDF 다운로드
           </DownloadButton>
         )}
-        {r && r.status !== "pending" && (
+        {r && r.status !== "pending" && can("operator") && (
           <Button size="sm" variant="ghost" busy={regenerate.isPending} onClick={() => regenerate.mutate()}>
             {r.status === "none" ? "PDF 생성" : "PDF 다시 생성"}
           </Button>

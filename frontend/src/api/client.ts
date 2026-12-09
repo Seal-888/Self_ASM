@@ -21,8 +21,8 @@ const authMiddleware: Middleware = {
     return request;
   },
   onResponse({ response }) {
-    // 토큰이 만료/교체되면 로그인 화면으로
-    if (response.status === 401) authProvider.logout();
+    // 토큰이 만료/폐기되면 로컬 세션만 지우고 로그인 화면으로
+    if (response.status === 401) authProvider.reset();
     return response;
   },
 };

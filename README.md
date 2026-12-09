@@ -18,7 +18,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 docker compose up -d --build
 ```
 
-- 대시보드: http://127.0.0.1:8080 (ADMIN_TOKEN으로 로그인)
+- 대시보드: http://localhost:8080 (`ASM_WEB_URL`과 같은 주소로 접속). SSO(OIDC)로 로그인하고, IdP가 없으면 '비상 접근'에 ADMIN_TOKEN을 넣습니다.
+- SSO까지 한 번에 보려면 Keycloak 옵션: `.env`에서 Keycloak 관련 값을 채우고 `docker compose --profile keycloak up -d --build` → 아래 [인증과 권한](#인증과-권한-phase-5)
 - 헬스체크: `curl http://127.0.0.1:8080/readyz`
 - API 문서(dev 전용): http://127.0.0.1:8080/api/docs
 
@@ -69,7 +70,7 @@ docker compose -f docker-compose.yml -f deploy/lab/docker-compose.lab.yml up -d 
 
 ## 대시보드 (Phase 2, 3)
 
-`docker compose up` 후 http://127.0.0.1:8080 에서 `.env`의 `ADMIN_TOKEN`으로 로그인합니다.
+`docker compose up` 후 http://localhost:8080 에서 SSO(또는 비상 접근 토큰)로 로그인합니다.
 
 | 화면 | 기능 |
 |---|---|
@@ -132,10 +133,28 @@ npm run gen:api     # openapi.json → src/api/schema.d.ts
 docker compose -f docker-compose.yml -f deploy/lab/docker-compose.lab.yml up -d --build
 cd frontend
 E2E_ADMIN_TOKEN=<.env의 ADMIN_TOKEN> npx playwright test --project flow   # 스코프 → 대상 → 스캔 → 결과
-E2E_ADMIN_TOKEN=<...> npx playwright test                                 # + phase3 + phase4(AWS, moto) + docs/screenshots 갱신
+E2E_ADMIN_TOKEN=<...> E2E_LAB_PASSWORD=<.env의 KEYCLOAK_LAB_USER_PASSWORD> npx playwright test
+#   + phase3 + phase4(AWS, moto) + phase5(Keycloak SSO, 역할·팀) + docs/screenshots 갱신
 ```
+phase5는 Keycloak 옵션(`--profile keycloak`)과 `.env`의 OIDC 값이 필요합니다. 기본 주소는 `http://localhost:8080`(`E2E_BASE_URL`)입니다.
 `phase3` 프로젝트는 재스캔 diff를 만들려고 랩 Redis 컨테이너(`aws-asm-lab-redis-1`, `E2E_LAB_REDIS_CONTAINER`로 변경 가능)를
 `docker stop/start`로 잠시 멈춥니다. 그래서 E2E를 돌리는 셸에서 docker CLI를 쓸 수 있어야 합니다.
+
+## 인증과 권한 (Phase 5)
+
+| 역할 | 할 수 있는 일 |
+|---|---|
+| viewer (조회자) | 소속 팀 스코프 안의 대상·스캔·자산·Finding·변화 조회, CSV 내보내기 |
+| operator (운영자) | viewer + 스캔 실행·취소, 리포트 재생성, Finding 상태 변경 |
+| admin (관리자) | 전체: 대상·스코프·정기 스캔·설정·AWS 연동, 사용자·팀, 감사 로그 |
+
+1. SSO로 처음 로그인한 사용자는 역할 없이 등록됩니다("권한이 없습니다" 화면).
+2. 관리자가 **Users & Teams**에서 역할과 팀을 지정합니다. 첫 관리자는 `OIDC_INITIAL_ADMINS`(검증된 이메일) 또는 비상 접근 토큰으로 만듭니다.
+3. 팀의 가시 범위는 **Settings → 스코프**에서 "소유 팀"을 지정한 allow 규칙입니다. deny 규칙에 걸리는 것과 호스트 없는 AWS finding은 관리자만 봅니다.
+4. **Audit Log** 화면(관리자)에서 사용자·행위·기간으로 검색하고 CSV로 내보냅니다.
+
+Keycloak 옵션(랩): realm `asm`, 사용자 `asm-admin`(admin@asm.local), `asm-operator`, `asm-viewer`, `asm-newbie`, 비밀번호는 `.env`의 `KEYCLOAK_LAB_USER_PASSWORD`.
+Cognito 등 다른 IdP 설정은 [deploy/README.md §7](deploy/README.md#7-sso-oidc-phase-5). 결정 근거는 [DECISIONS.md D-049~D-053](docs/DECISIONS.md).
 
 ## 테스트
 
@@ -149,4 +168,4 @@ TEST_DATABASE_URL=postgresql+psycopg://asm:test@127.0.0.1:55432/asm_test pytest
 
 ## 현재 상태
 
-Phase 4(AWS 계정 연동: 수집, 매핑, 자동 등록, SG 상관 분석, Prowler)까지 완료했습니다. AWS 연동은 moto 랩으로만 검증했고 실제 AWS 계정에서는 아직 돌려보지 않았습니다. 로드맵은 [ARCHITECTURE.md §7](docs/ARCHITECTURE.md#7-phase-로드맵)에 있습니다.
+Phase 5(OIDC 로그인, 역할·팀, 팀 스코프, 감사 로그 화면)까지 완료했습니다. AWS 연동은 moto 랩으로만, OIDC는 로컬 Keycloak으로만 검증했고 실제 AWS 계정과 Cognito에서는 아직 돌려보지 않았습니다. 로드맵은 [ARCHITECTURE.md §7](docs/ARCHITECTURE.md#7-phase-로드맵)에 있습니다.

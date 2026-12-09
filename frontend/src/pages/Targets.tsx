@@ -6,6 +6,7 @@ import type { Profile, Scan, Target } from "../api/types";
 import { Button, Card, EmptyState, Field, InlineError, Input, Modal, PageHeader, Pagination, QueryView, ScanStatusBadge, Select, Table, cx, td, th } from "../components/ui";
 import { fmtDate, fmtRelative } from "../lib/format";
 import { addressCount, checkTarget } from "../lib/target";
+import { useAuth } from "../auth";
 import { Link, navigate } from "../router";
 
 const PROFILES: { value: Profile; label: string; hint: string }[] = [
@@ -105,6 +106,7 @@ function TargetForm() {
 }
 
 function ScanLauncher({ target, lastScan }: { target: Target; lastScan?: Scan }) {
+  const { can } = useAuth();
   const qc = useQueryClient();
   const [profile, setProfile] = useState<Profile>("quick");
   const [error, setError] = useState<unknown>(null);
@@ -127,7 +129,8 @@ function ScanLauncher({ target, lastScan }: { target: Target; lastScan?: Scan })
             </option>
           ))}
         </Select>
-        <Button size="sm" variant="primary" busy={start.isPending} disabled={!!active} title={active ? "진행 중인 스캔이 있습니다" : undefined} onClick={() => { setError(null); start.mutate(); }}>
+        <Button size="sm" variant="primary" busy={start.isPending} disabled={!!active || !can("operator")}
+          title={!can("operator") ? "스캔 실행은 운영자 이상만 할 수 있습니다" : active ? "진행 중인 스캔이 있습니다" : undefined} onClick={() => { setError(null); start.mutate(); }}>
           스캔 실행
         </Button>
       </div>
@@ -243,6 +246,7 @@ function ScheduleModal({ target, onClose }: { target: Target; onClose: () => voi
 
 function ScheduleCell({ target, onEdit }: { target: Target; onEdit: () => void }) {
   const qc = useQueryClient();
+  const admin = useAuth().can("admin");
   const toggle = useMutation({
     mutationFn: (enabled: boolean) =>
       unwrap(
@@ -262,15 +266,20 @@ function ScheduleCell({ target, onEdit }: { target: Target; onEdit: () => void }
           role="switch"
           aria-checked={on}
           aria-label={`${target.value} 정기 스캔`}
-          disabled={toggle.isPending}
+          disabled={toggle.isPending || !admin}
+          title={admin ? undefined : "정기 스캔 변경은 관리자만 할 수 있습니다"}
           onClick={() => (target.schedule_cron ? toggle.mutate(!on) : onEdit())}
           className={cx("relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50", on ? "bg-sky-600" : "bg-slate-700")}
         >
           <span className={cx("absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all", on ? "left-[18px]" : "left-0.5")} />
         </button>
-        <button type="button" className="font-mono text-xs text-slate-300 hover:text-sky-300 hover:underline" onClick={onEdit}>
-          {target.schedule_cron ?? "설정"}
-        </button>
+        {admin ? (
+          <button type="button" className="font-mono text-xs text-slate-300 hover:text-sky-300 hover:underline" onClick={onEdit}>
+            {target.schedule_cron ?? "설정"}
+          </button>
+        ) : (
+          <span className="font-mono text-xs text-slate-400">{target.schedule_cron ?? "—"}</span>
+        )}
         {target.schedule_cron && <span className="text-xs text-slate-500">{target.schedule_profile}</span>}
       </div>
       {on && target.next_run_at && <p className="text-xs text-slate-500" title={fmtDate(target.next_run_at)}>다음 실행 {fmtRelative(target.next_run_at)}</p>}
@@ -282,6 +291,7 @@ function ScheduleCell({ target, onEdit }: { target: Target; onEdit: () => void }
 
 function TargetList() {
   const qc = useQueryClient();
+  const admin = useAuth().can("admin");
   const [offset, setOffset] = useState(0);
   const limit = 50;
   const targets = useQuery({ queryKey: ["targets", offset], queryFn: () => unwrap(api.GET("/api/v1/targets", { params: { query: { limit, offset } } })) });
@@ -357,15 +367,17 @@ function TargetList() {
                         <ScanLauncher target={t} lastScan={ls} />
                       </td>
                       <td className={`${td} text-right`}>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            if (confirm(`${t.value} 대상을 삭제할까요? 스캔 이력도 함께 삭제됩니다.`)) del.mutate(t.id);
-                          }}
-                        >
-                          삭제
-                        </Button>
+                        {admin && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              if (confirm(`${t.value} 대상을 삭제할까요? 스캔 이력도 함께 삭제됩니다.`)) del.mutate(t.id);
+                            }}
+                          >
+                            삭제
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -382,11 +394,19 @@ function TargetList() {
 }
 
 export default function Targets() {
+  const { can } = useAuth();
   return (
     <>
-      <PageHeader title="Targets" description="스캔 대상 IP/CIDR. 등록 시 스코프(allowlist/denylist)와 범위 정책으로 검사합니다." />
+      <PageHeader
+        title="Targets"
+        description={
+          can("admin")
+            ? "스캔 대상 IP/CIDR. 등록 시 스코프(allowlist/denylist)와 범위 정책으로 검사합니다."
+            : "소속 팀의 스코프 안에 있는 대상만 보입니다. 대상 등록·삭제와 정기 스캔 설정은 관리자가 합니다."
+        }
+      />
       <div className="space-y-6">
-        <TargetForm />
+        {can("admin") && <TargetForm />}
         <TargetList />
       </div>
     </>

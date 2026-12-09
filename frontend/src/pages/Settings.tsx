@@ -1,4 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../auth";
 import { useEffect, useState } from "react";
 import { api, ApiError, unwrap } from "../api/client";
 import { useScanSettings, useScopeRules } from "../api/hooks";
@@ -7,8 +8,14 @@ import { Badge, Button, Card, EmptyState, Field, InlineError, Input, PageHeader,
 import { fmtDate } from "../lib/format";
 import { parseNet } from "../lib/target";
 
+function useTeamNames(enabled: boolean) {
+  return useQuery({ queryKey: ["teams"], queryFn: () => unwrap(api.GET("/api/v1/teams")), enabled, staleTime: 60_000 });
+}
+
 function ScopeForm() {
   const qc = useQueryClient();
+  const teams = useTeamNames(true);
+  const [owner, setOwner] = useState("");
   const [cidr, setCidr] = useState("");
   const [type, setType] = useState<"allow" | "deny">("allow");
   const [description, setDescription] = useState("");
@@ -16,7 +23,7 @@ function ScopeForm() {
   const check = parseNet(cidr);
   const clientError = touched && !check.ok ? check.message : null;
   const create = useMutation({
-    mutationFn: () => unwrap(api.POST("/api/v1/scope", { body: { cidr: cidr.trim(), type, description: description.trim() || null } })),
+    mutationFn: () => unwrap(api.POST("/api/v1/scope", { body: { cidr: cidr.trim(), type, description: description.trim() || null, owner_team_id: owner ? Number(owner) : null } })),
     onSuccess: () => {
       setCidr("");
       setDescription("");
@@ -27,7 +34,7 @@ function ScopeForm() {
   const serverError = create.error as ApiError | null;
   return (
     <form
-      className="grid gap-4 md:grid-cols-[2fr_1fr_3fr_auto] md:items-start"
+      className="grid gap-4 md:grid-cols-[2fr_1fr_1.5fr_3fr_auto] md:items-start"
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
@@ -56,6 +63,16 @@ function ScopeForm() {
           <option value="deny">deny (제외)</option>
         </Select>
       </Field>
+      <Field label="소유 팀" htmlFor="scope-owner" hint="팀 규칙은 그 팀 사용자의 가시 범위">
+        <Select id="scope-owner" name="owner" value={owner} onChange={(e) => setOwner(e.target.value)}>
+          <option value="">전역 (관리자만 봄)</option>
+          {(teams.data ?? []).map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
       <Field label="설명 (선택)" htmlFor="scope-desc">
         <Input id="scope-desc" name="description" maxLength={500} placeholder="소유 확인된 프로덕션 EIP 대역" value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
@@ -65,7 +82,7 @@ function ScopeForm() {
         </Button>
       </div>
       {serverError && (
-        <div className="md:col-span-4" data-testid="scope-server-error">
+        <div className="md:col-span-5" data-testid="scope-server-error">
           <InlineError error={serverError} />
         </div>
       )}
@@ -75,6 +92,10 @@ function ScopeForm() {
 
 function ScopeTable({ rules }: { rules: ScopeRule[] }) {
   const qc = useQueryClient();
+  const { can, principal } = useAuth();
+  const admin = can("admin");
+  const teams = useTeamNames(admin);
+  const teamName = new Map<number, string>([...(principal?.teams ?? []), ...(teams.data ?? [])].map((t) => [t.id, t.name]));
   const del = useMutation({
     mutationFn: (id: number) => unwrap(api.DELETE("/api/v1/scope/{rule_id}", { params: { path: { rule_id: id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["scope"] }),
@@ -91,6 +112,7 @@ function ScopeTable({ rules }: { rules: ScopeRule[] }) {
           <tr>
             <th className={th}>유형</th>
             <th className={th}>CIDR</th>
+            <th className={th}>소유</th>
             <th className={th}>설명</th>
             <th className={th}>등록</th>
             <th className={th} />
@@ -103,21 +125,32 @@ function ScopeTable({ rules }: { rules: ScopeRule[] }) {
                 <Badge className={r.type === "allow" ? "bg-emerald-950 text-emerald-300" : "bg-rose-950 text-rose-300"}>{r.type}</Badge>
               </td>
               <td className={`${td} font-mono`}>{r.cidr}</td>
+              <td className={td}>
+                {r.owner_team_id != null ? (
+                  teamName.get(r.owner_team_id) ?? `팀 #${r.owner_team_id}`
+                ) : r.managed_by?.startsWith("aws:") ? (
+                  <span className="text-slate-400">AWS 자동 등록</span>
+                ) : (
+                  <span className="text-slate-500">전역</span>
+                )}
+              </td>
               <td className={td}>{r.description ?? <span className="text-slate-500">—</span>}</td>
               <td className={`${td} text-slate-400`}>
                 {fmtDate(r.created_at)} · {r.created_by ?? "—"}
               </td>
               <td className={`${td} text-right`}>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  busy={del.isPending && del.variables === r.id}
-                  onClick={() => {
-                    if (confirm(`${r.type} ${r.cidr} 규칙을 삭제할까요?`)) del.mutate(r.id);
-                  }}
-                >
-                  삭제
-                </Button>
+                {admin && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    busy={del.isPending && del.variables === r.id}
+                    onClick={() => {
+                      if (confirm(`${r.type} ${r.cidr} 규칙을 삭제할까요?`)) del.mutate(r.id);
+                    }}
+                  >
+                    삭제
+                  </Button>
+                )}
               </td>
             </tr>
           ))}
@@ -129,15 +162,20 @@ function ScopeTable({ rules }: { rules: ScopeRule[] }) {
 
 function ScopeSection() {
   const q = useScopeRules();
+  const admin = useAuth().can("admin");
   return (
     <Card title="스코프 (allowlist / denylist)">
       <p className="mb-4 text-sm text-slate-400">
         스캔 대상은 allow 대역 안에 있어야 하고 deny 대역과 겹치면 안 됩니다. 등록 시(API)와 스캔 실행 시(워커) 두 번 검사합니다. 소유 또는 허가가 확인된 대역만
         넣으세요.
       </p>
-      <div className="mb-6">
-        <ScopeForm />
-      </div>
+      {admin ? (
+        <div className="mb-6">
+          <ScopeForm />
+        </div>
+      ) : (
+        <p className="mb-4 text-sm text-slate-400">아래는 소속 팀의 규칙입니다. 이 범위 안의 대상·자산만 보입니다. 규칙 변경은 관리자가 합니다.</p>
+      )}
       <QueryView
         query={q}
         isEmpty={(d) => d.length === 0}
@@ -153,6 +191,7 @@ const RATE_FIELDS: (keyof ScanRates)[] = ["naabu_rate", "naabu_concurrency", "nu
 
 function RatesSection() {
   const qc = useQueryClient();
+  const admin = useAuth().can("admin");
   const q = useScanSettings();
   const [form, setForm] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -207,6 +246,7 @@ function RatesSection() {
                       max={s.limits[k].max}
                       value={form[k] ?? ""}
                       aria-invalid={!!errors[k]}
+                      disabled={!admin}
                       onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))}
                     />
                   </Field>
@@ -214,7 +254,7 @@ function RatesSection() {
               </div>
               {save.error && !Object.keys(serverFields).length ? <InlineError error={save.error} /> : null}
               {reset.error ? <InlineError error={reset.error} /> : null}
-              <div className="flex items-center gap-2">
+              <div className={admin ? "flex items-center gap-2" : "hidden"}>
                 <Button type="submit" variant="primary" busy={save.isPending} disabled={invalid}>
                   저장
                 </Button>

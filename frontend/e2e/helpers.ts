@@ -27,11 +27,30 @@ export async function resetLab(request: APIRequestContext) {
     if (f.status !== "open") await request.patch(`/api/v1/findings/${f.id}`, { headers: auth, data: { status: "open", note: null } });
 }
 
+/** break-glass 토큰 로그인 (Phase 1~4 시나리오용). SSO가 켜져 있으면 '비상 접근'을 펼친다. */
 export async function login(page: Page) {
   await page.goto("/");
-  await page.getByLabel("관리자 토큰").fill(TOKEN);
-  await page.getByRole("button", { name: "로그인" }).click();
+  const sso = page.getByRole("button", { name: "SSO로 로그인" });
+  const token = page.getByLabel("비상 접근 토큰");
+  await expect(sso.or(token).first()).toBeVisible();
+  if (await sso.isVisible()) await page.getByRole("button", { name: /비상 접근/ }).click();
+  await token.fill(TOKEN);
+  await page.getByRole("button", { name: "토큰으로 로그인" }).click();
   await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
+}
+
+export const LAB_PASSWORD = process.env.E2E_LAB_PASSWORD ?? "";
+
+/** Keycloak(랩 realm) 사용자로 SSO 로그인. 로그인 후 앱으로 돌아올 때까지 기다린다. */
+export async function ssoLogin(page: Page, username: string) {
+  if (!LAB_PASSWORD) throw new Error("E2E_LAB_PASSWORD 환경 변수가 필요합니다 (.env의 KEYCLOAK_LAB_USER_PASSWORD)");
+  await page.goto("/");
+  await page.getByRole("button", { name: "SSO로 로그인" }).click();
+  await page.waitForURL(/\/idp\/realms\/asm\//);
+  await page.locator("#username").fill(username);
+  await page.locator("#password").fill(LAB_PASSWORD);
+  await page.locator("#kc-login").click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/idp/") && !u.pathname.startsWith("/auth/"));
 }
 
 export async function nav(page: Page, name: string) {

@@ -13,7 +13,7 @@ async function authedFetch(url: string): Promise<Response> {
   } catch {
     throw new ApiError(0, "network_error", "서버에 연결할 수 없습니다.");
   }
-  if (r.status === 401) authProvider.logout();
+  if (r.status === 401) authProvider.reset();
   if (!r.ok) throw toApiError(r.status, await r.json().catch(() => undefined));
   return r;
 }

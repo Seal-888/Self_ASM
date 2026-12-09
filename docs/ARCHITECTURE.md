@@ -109,17 +109,21 @@ backend/
 ## 3. 인증과 인가
 
 ```
-요청 ─▶ /api/v1/* 라우터 ─▶ Depends(get_current_principal) ─▶ Principal ─▶ (선택) require_roles(...)
+브라우저 ──(Authorization Code + PKCE)──▶ IdP (Keycloak /idp/ 또는 Cognito)
+   │ access token (Bearer)
+   ▼
+/api/v1/* ─▶ get_current_principal ─▶ ① ADMIN_TOKEN 일치? → break-glass(admin)
+                                      ② JWT 검증(JWKS, iss/aud/exp) → users upsert(issuer, sub) → Principal(role, team_ids)
+          ─▶ require_role(viewer|operator|admin)  (엔드포인트마다 선언)
+          ─▶ 핸들러: visibility.ip_clause / target_clause 로 팀 스코프 필터 (admin은 전체)
 ```
 
-- **MVP**: `Authorization: Bearer <ADMIN_TOKEN>`. `secrets.compare_digest`로 비교한다.
-  토큰은 최소 32자이고, `.env.example`의 플레이스홀더 값이면 기동하지 않는다.
-- **공개 엔드포인트**: `/healthz`(liveness), `/readyz`(DB, Redis 확인)뿐이다. 둘 다 데이터를 노출하지 않는다.
-- **회귀 방지**: `tests/test_auth.py::test_every_api_route_is_protected`가 `/api/v1` 아래 모든 라우트에
-  토큰 없이 요청해서 401이 나오는지 검사한다.
-- **Phase 5 교체 지점**: `get_current_principal` 내부만 OIDC JWT 검증으로 바꾼다.
-  `Principal(subject, roles, teams)` 형태는 유지하므로 라우터는 바꿀 필요가 없다.
-  프론트엔드는 `src/api/client.ts`의 `auth` 모듈만 교체한다.
+- **인증**: OIDC 액세스 토큰(D-049). ADMIN_TOKEN은 break-glass 전용(D-050).
+- **인가**: 역할은 앱 DB. viewer < operator < admin (D-051). 팀 스코프(D-052).
+- **공개 엔드포인트**: `/healthz`, `/readyz`, `/api/v1/auth/config`(로그인 화면용 issuer·client_id, 비밀값 없음).
+- **회귀 방지**: `tests/test_auth.py`(모든 라우트가 토큰 없이 401), `tests/test_permissions.py`(역할 × 엔드포인트 매트릭스),
+  `tests/test_team_scope.py`(팀 격리), `tests/test_oidc.py`(서명 위조, 다른 iss/aud, 만료, alg none/HS256 혼동, 키 롤오버).
+- **프론트엔드**: `src/auth/provider.ts`(oidc-client-ts, break-glass), `useAuth().can(role)`로 버튼을 숨기거나 끈다(최종 판단은 서버).
 
 ---
 
@@ -432,10 +436,11 @@ erDiagram
 |---|---|---|---|
 | 1 | 스코프 이중 검사 | `core/scope.py`: API(대상 등록, 스캔 요청 시) + Worker(IP 단위) | **완료** |
 | 2 | 명령 주입 방지 | `scanners/base.py::run_tool` (리스트 인자, shell=False, 타임아웃) | **완료** (테스트 포함) |
-| 3 | 인증 단일 dependency | `core/security.py::get_current_principal`, 라우터 레벨 강제 | **완료** (테스트 포함) |
+| 3 | 인증 단일 dependency | `core/security.py::get_current_principal`(OIDC JWT 검증, break-glass), 라우터 레벨 강제 + 엔드포인트별 `require_role` | **완료** (권한 매트릭스 테스트) |
+| + | 팀 스코프 격리 | `services/visibility.py`: 팀 allow 안·deny 밖만, 범위 밖 404 (D-052) | **완료** (테스트 포함) |
 | 4 | 속도 제한 | naabu `-rate/-c`, httpx/nuclei `-rate-limit`, nuclei `-c`, 단계별 타임아웃 | **완료** |
 | 5 | nuclei 파괴적 템플릿 제외 | `-exclude-tags`에 intrusive/dos/fuzz가 빠지면 실행 거부 | **완료** |
-| 6 | 감사 로그 | scope.create/delete, target.create/delete/schedule, scan.create(trigger)/cancel/schedule_skipped, finding.status, scan.targets_dropped, export.*, report.generate, notify.slack, aws.account.*, aws.collect/prowler, aws.job_reaped, 자동 등록 scope/target 생성·해제 | **완료** |
+| 6 | 감사 로그 | 조회 화면·CSV(admin, D-053). user.created/update, team.*, auth.break_glass, export.audit, scope.create/delete, target.create/delete/schedule, scan.create(trigger)/cancel/schedule_skipped, finding.status, scan.targets_dropped, export.*, report.generate, notify.slack, aws.account.*, aws.collect/prowler, aws.job_reaped, 자동 등록 scope/target 생성·해제 | **완료** |
 | 7 | 비밀값 관리 | `.env`(gitignore), `.env.example`, compose `${VAR:?}` | **완료** |
 | + | 네트워크 노출 최소화 | frontend만 `127.0.0.1` 바인딩, DB와 Redis는 호스트에 노출 안 함 | **완료** |
 | + | 컨테이너 권한 최소화 | 전부 non-root. worker는 `cap_drop: ALL` + `no-new-privileges` (connect 스캔, D-009) | **완료** |
@@ -454,4 +459,4 @@ erDiagram
 | **2** ✅ | 대시보드: Overview, Targets, Scans(실시간 진행률), Assets, Findings, Settings. OpenAPI 타입 생성 | Playwright E2E: 스코프 → 대상 → 스캔 → 결과 |
 | **3** ✅ | 변화 감지(diff), Changes 화면, 정기 스캔(beat), 위험 점수, CSV/PDF 내보내기, Slack 알림 | 두 번째 스캔에서 new_port, resolved가 기록됨 (E2E phase3) |
 | **4** ✅ | AWS 연동: AssumeRole(읽기 전용)로 EC2/EIP/ELB/CloudFront/APIGW/RDS/S3/SG/Route53 수집, IP와 리소스 매핑, SG 노출과 실제 스캔 결과 상관 분석, Prowler 통합 | 공인 IP가 리소스 ARN과 태그로 표시됨 (E2E phase4, moto 랩) |
-| **5** | 인증/인가 고도화: OIDC(Cognito 또는 Keycloak), RBAC(admin/operator/viewer), 팀별 스코프, 감사 로그 UI | 역할 × 엔드포인트 권한 매트릭스 테스트 통과 |
+| **5** ✅ | 인증/인가 고도화: OIDC(Keycloak 옵션, Cognito 호환), RBAC(admin/operator/viewer), 팀별 스코프, 감사 로그 UI | 역할 × 엔드포인트 권한 매트릭스 테스트 통과, 실제 Keycloak SSO E2E (phase5) |

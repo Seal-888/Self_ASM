@@ -1,18 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useAuth } from "../auth";
+import { ROLE_LABEL, useAuth, type Role } from "../auth";
 import { Link, useLocation } from "../router";
 import { cx } from "./ui";
 
-export const NAV = [
+type NavItem = { to: string; label: string; icon: string; min?: Role };
+
+export const NAV: NavItem[] = [
   { to: "/", label: "Overview", icon: "◎" },
   { to: "/targets", label: "Targets", icon: "⌖" },
   { to: "/scans", label: "Scans", icon: "↻" },
   { to: "/assets", label: "Assets", icon: "▤" },
   { to: "/findings", label: "Findings", icon: "⚑" },
   { to: "/changes", label: "Changes", icon: "Δ" },
-  { to: "/aws", label: "AWS", icon: "☁" },
+  { to: "/aws", label: "AWS", icon: "☁", min: "admin" },
   { to: "/settings", label: "Settings", icon: "⚙" },
+  { to: "/admin/users", label: "Users & Teams", icon: "☺", min: "admin" },
+  { to: "/admin/audit", label: "Audit Log", icon: "≡", min: "admin" },
 ];
 
 function Health() {
@@ -38,7 +42,8 @@ function Health() {
 
 export function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const { principal, logout } = useAuth();
+  const { principal, logout, can } = useAuth();
+  const role = principal?.role as Role | null | undefined;
   const active = (to: string) => (to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`));
   return (
     <div className="flex min-h-screen">
@@ -48,7 +53,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <p className="text-xs text-slate-500">Attack Surface Management</p>
         </div>
         <nav className="flex-1 space-y-0.5 px-3" aria-label="주 메뉴">
-          {NAV.map((n) => (
+          {NAV.filter((n) => !n.min || can(n.min)).map((n) => (
             <Link
               key={n.to}
               to={n.to}
@@ -67,13 +72,24 @@ export function Layout({ children }: { children: ReactNode }) {
         </nav>
         <div className="space-y-3 border-t border-slate-800 px-5 py-4">
           <Health />
-          <div className="flex items-center justify-between text-xs">
-            <span className="truncate text-slate-400" title={principal?.auth_method}>
-              {principal?.subject}
-            </span>
-            <button className="text-slate-400 hover:text-slate-100" onClick={logout}>
-              로그아웃
-            </button>
+          <div className="space-y-1 text-xs">
+            <p className="truncate text-slate-300" title={principal?.subject}>
+              {principal?.name || principal?.subject}
+            </p>
+            <p className="flex flex-wrap items-center gap-1 text-slate-500" data-testid="whoami">
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">{role ? ROLE_LABEL[role] : "역할 없음"}</span>
+              {principal?.auth_method === "break_glass" && <span className="rounded bg-amber-900/60 px-1.5 py-0.5 text-amber-200">비상 접근</span>}
+              {principal?.teams?.map((t) => (
+                <span key={t.id} className="rounded bg-slate-800/60 px-1.5 py-0.5">
+                  {t.name}
+                </span>
+              ))}
+            </p>
+            <div className="flex justify-end">
+              <button className="text-slate-400 hover:text-slate-100" onClick={logout}>
+                로그아웃
+              </button>
+            </div>
           </div>
         </div>
       </aside>

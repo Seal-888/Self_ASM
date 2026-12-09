@@ -25,3 +25,7 @@ export type AwsJob = S["AwsJobOut"];
 export type AwsResource = S["AwsResourceOut"];
 export type AwsResourceRef = S["AwsResourceRef"];
 export type AwsPortExposure = S["AwsPortExposure"];
+export type AppUser = S["UserOut"];
+export type Team = S["TeamOut"];
+export type AuditLog = S["AuditLogOut"];
+export type AuthConfig = S["AuthConfig"];
