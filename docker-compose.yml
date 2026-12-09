@@ -1,0 +1,110 @@
+# AWS ASM — docker compose 초안
+# 사용: cp .env.example .env && (값 수정) && docker compose up -d --build
+name: aws-asm
+
+x-backend-env: &backend-env
+  ASM_ENV: ${ASM_ENV:-dev}
+  ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+  SCAN_MAX_IPV4_PREFIX: ${SCAN_MAX_IPV4_PREFIX:-22}
+  SCAN_MAX_IPV6_PREFIX: ${SCAN_MAX_IPV6_PREFIX:-120}
+  SCAN_ALLOW_PRIVATE: ${SCAN_ALLOW_PRIVATE:-false}
+  NAABU_RATE: ${NAABU_RATE:-300}
+  NAABU_CONCURRENCY: ${NAABU_CONCURRENCY:-25}
+  NUCLEI_RATE_LIMIT: ${NUCLEI_RATE_LIMIT:-50}
+  NUCLEI_CONCURRENCY: ${NUCLEI_CONCURRENCY:-10}
+  NUCLEI_EXCLUDE_TAGS: ${NUCLEI_EXCLUDE_TAGS:-intrusive,dos,fuzz}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+    # 호스트로 포트를 노출하지 않음
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks: [backend]
+
+  api:
+    build:
+      context: ./backend
+      target: api
+    restart: unless-stopped
+    environment: *backend-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/healthz').status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [backend, frontend]
+
+  worker:
+    build:
+      context: ./backend
+      target: worker
+    restart: unless-stopped
+    command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=INFO", "--concurrency=2", "-Q", "scans,default"]
+    environment: *backend-env
+    # Phase 1: naabu SYN 스캔용 raw socket 권한. 그 외 권한은 부여하지 않음.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [backend]
+
+  beat:
+    build:
+      context: ./backend
+      target: api
+    restart: unless-stopped
+    command: ["celery", "-A", "app.worker.celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    environment: *backend-env
+    depends_on:
+      redis: { condition: service_healthy }
+    networks: [backend]
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      api: { condition: service_healthy }
+    networks: [frontend]
+
+networks:
+  backend:
+  frontend:
+
+volumes:
+  pgdata:
+  redisdata:
