@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { api, errorMessage, unwrap } from "../api/client";
 import { STAGES, STAGE_LABEL, TERMINAL, useScanStream } from "../api/hooks";
 import type { Scan, ScanProgress, StageProgress } from "../api/types";
 import {
   Button,
   Card,
+  DownloadButton,
   EmptyState,
   InlineError,
   JsonView,
+  Modal,
   PageHeader,
   Pagination,
   QueryView,
@@ -18,7 +21,9 @@ import {
   td,
   th,
 } from "../components/ui";
+import { fetchText } from "../lib/download";
 import { fmtDate, fmtDuration, fmtRelative } from "../lib/format";
+import { ChangeLine } from "./Changes";
 import { Link, navigate, useSearchParams } from "../router";
 
 function ProgressBar({ percent, status }: { percent: number; status: string }) {
@@ -221,6 +226,75 @@ function ScanList() {
   );
 }
 
+const REPORT_STATUS: Record<string, string> = { none: "없음", pending: "생성 중…", ready: "준비됨", failed: "생성 실패" };
+
+/** 스캔 요약 리포트. HTML은 sandbox iframe(스크립트 차단, 별도 origin)으로만 보여주고, PDF는 worker가 만든 파일을 받는다. */
+function ReportCard({ scan, status }: { scan: Scan; status: string }) {
+  const qc = useQueryClient();
+  const [preview, setPreview] = useState<string | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<unknown>(null);
+  const report = useQuery({
+    queryKey: ["report", scan.id, status],
+    queryFn: () => unwrap(api.GET("/api/v1/scans/{scan_id}/report", { params: { path: { scan_id: scan.id } } })),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 2000 : false),
+  });
+  const regenerate = useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/scans/{scan_id}/report", { params: { path: { scan_id: scan.id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["report", scan.id] }),
+  });
+  const r = report.data;
+  const base = `/api/v1/scans/${scan.id}`;
+  return (
+    <Card title="요약 리포트" actions={r && <span className="text-xs text-slate-500" data-testid="report-status">PDF {REPORT_STATUS[r.status] ?? r.status}</span>}>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          busy={loadingPreview}
+          onClick={async () => {
+            setLoadingPreview(true);
+            setPreviewError(null);
+            try {
+              setPreview(await fetchText(`${base}/report.html`));
+            } catch (e) {
+              setPreviewError(e);
+            } finally {
+              setLoadingPreview(false);
+            }
+          }}
+        >
+          HTML 미리보기
+        </Button>
+        {r?.status === "ready" && (
+          <DownloadButton size="sm" variant="primary" url={`${base}/report.pdf`} filename={`asm-scan-${scan.id}.pdf`}>
+            PDF 다운로드
+          </DownloadButton>
+        )}
+        {r && r.status !== "pending" && (
+          <Button size="sm" variant="ghost" busy={regenerate.isPending} onClick={() => regenerate.mutate()}>
+            {r.status === "none" ? "PDF 생성" : "PDF 다시 생성"}
+          </Button>
+        )}
+      </div>
+      {r?.status === "ready" && r.generated_at && (
+        <p className="mt-2 text-xs text-slate-500">
+          {fmtDate(r.generated_at)} 생성 · {Math.round((r.size ?? 0) / 1024)} KB
+        </p>
+      )}
+      {r?.status === "failed" && <p className="mt-2 break-words text-xs text-rose-400">{r.error}</p>}
+      <div className="mt-2 space-y-2">
+        <InlineError error={previewError} />
+        <InlineError error={regenerate.error} />
+      </div>
+      {preview != null && (
+        <Modal wide title={`스캔 #${scan.id} 요약 리포트`} onClose={() => setPreview(null)}>
+          <iframe title="리포트 미리보기" sandbox="" srcDoc={preview} className="h-[65vh] w-full rounded-md bg-white" data-testid="report-preview" />
+        </Modal>
+      )}
+    </Card>
+  );
+}
+
 function ScanDetail({ id }: { id: number }) {
   const q = useQuery({ queryKey: ["scan", id], queryFn: () => unwrap(api.GET("/api/v1/scans/{scan_id}", { params: { path: { scan_id: id } } })) });
   const active = !!q.data && !TERMINAL.has(q.data.status);
@@ -279,17 +353,19 @@ function ScanDetail({ id }: { id: number }) {
                   </Card>
                 )}
                 {TERMINAL.has(status) && (
-                  <Card title="이번 스캔의 변화">
+                  <Card
+                    title="이번 스캔의 변화"
+                    actions={
+                      <Link to={`/changes?target_id=${scan.target_id}`} className="text-xs text-sky-400 hover:underline">
+                        대상 타임라인 →
+                      </Link>
+                    }
+                  >
                     <QueryView query={changes} isEmpty={(d) => d.total === 0} empty={<p className="text-sm text-slate-500">이전 스캔 대비 변화가 없습니다.</p>}>
                       {(d) => (
-                        <ul className="grid gap-1 text-sm sm:grid-cols-2">
+                        <ul className="grid gap-x-6 sm:grid-cols-2" data-testid="scan-changes">
                           {d.items.map((c) => (
-                            <li key={c.id} className="truncate text-slate-300">
-                              <span className="mr-2 text-xs text-slate-500">{c.change_type}</span>
-                              {String((c.detail as { ip?: string }).ip ?? "")}
-                              {(c.detail as { port?: number }).port ? `:${(c.detail as { port?: number }).port}` : ""}
-                              {(c.detail as { title?: string }).title ? ` · ${(c.detail as { title?: string }).title}` : ""}
-                            </li>
+                            <ChangeLine key={c.id} c={c} />
                           ))}
                         </ul>
                       )}
@@ -323,6 +399,7 @@ function ScanDetail({ id }: { id: number }) {
                     </div>
                   )}
                 </Card>
+                {TERMINAL.has(status) && <ReportCard scan={scan} status={status} />}
                 {Object.keys(stats).length > 0 && (
                   <Card title="통계">
                     <JsonView value={stats} />

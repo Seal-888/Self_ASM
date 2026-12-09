@@ -1,6 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 import { errorMessage } from "../api/client";
+import { downloadFile } from "../lib/download";
 import { SEVERITY_COLOR, SEVERITY_LABEL, isSeverity } from "../lib/severity";
 
 export function cx(...c: (string | false | null | undefined)[]) {
@@ -92,6 +93,52 @@ export function Field({ label, htmlFor, error, hint, children }: { label: string
         hint && <p className="text-xs text-slate-500">{hint}</p>
       )}
     </div>
+  );
+}
+
+export function Chip({ active, onClick, children, color }: { active: boolean; onClick: () => void; children: ReactNode; color?: string }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cx(
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+        active ? "border-slate-400 bg-slate-700 text-slate-50" : "border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200",
+      )}
+    >
+      {color && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
+      {children}
+    </button>
+  );
+}
+
+/** 인증이 필요한 파일 내려받기 버튼 (CSV, PDF). 실패하면 버튼 옆에 사유를 보여준다. */
+export function DownloadButton({ url, filename, children, size = "md", variant = "secondary" }: { url: string; filename: string; children: ReactNode; size?: "sm" | "md"; variant?: Variant }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  return (
+    <span className="inline-flex items-center gap-2">
+      {error != null && <span role="alert" className="max-w-xs text-xs text-rose-400">{errorMessage(error)}</span>}
+      <Button
+        size={size}
+        variant={variant}
+        busy={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await downloadFile(url, filename);
+          } catch (e) {
+            setError(e);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {children}
+      </Button>
+    </span>
   );
 }
 

@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  DownloadButton,
   EmptyState,
   FindingStatusBadge,
   Input,
@@ -21,6 +22,7 @@ import {
   td,
   th,
 } from "../components/ui";
+import { exportQuery } from "../lib/download";
 import { daysUntil, fmtDate, fmtRelative } from "../lib/format";
 import { parseNet } from "../lib/target";
 import { Link, navigate, useSearchParams } from "../router";
@@ -390,6 +392,16 @@ function HostBody({ host: h, includeClosed, setIncludeClosed }: { host: HostDeta
   );
 }
 
+function AssetExport() {
+  const [params] = useSearchParams();
+  const filtered = ["ip", "cidr", "only_exposed"].some((k) => params.has(k));
+  return (
+    <DownloadButton url={`/api/v1/export/hosts.csv${exportQuery(params)}`} filename="hosts.csv">
+      CSV 내보내기{filtered ? " (필터 적용)" : ""}
+    </DownloadButton>
+  );
+}
+
 export default function Assets({ id }: { id?: string }) {
   if (id !== undefined) {
     if (!/^\d+$/.test(id)) return <EmptyState title="잘못된 호스트 ID" />;
@@ -397,7 +409,7 @@ export default function Assets({ id }: { id?: string }) {
   }
   return (
     <>
-      <PageHeader title="Assets" description="스캔으로 발견된 호스트. 행을 누르면 포트·웹·인증서·Finding 상세를 봅니다." />
+      <PageHeader title="Assets" description="스캔으로 발견된 호스트. 행을 누르면 포트·웹·인증서·Finding 상세를 봅니다." actions={<AssetExport />} />
       <HostList />
     </>
   );

@@ -52,6 +52,25 @@ test("주요 화면 스크린샷", async ({ page }) => {
   await page.screenshot({ path: shot("09-finding-detail") });
   await page.keyboard.press("Escape");
 
+  await page.goto("/changes");
+  await expect(page.getByTestId("change-timeline")).toBeVisible();
+  await page.screenshot({ path: shot("11-changes"), fullPage: true });
+
+  // 가장 최근 변화가 있는 스캔 상세: 이번 스캔의 변화 + 요약 리포트 카드
+  await page.getByTestId("change-timeline").getByRole("link", { name: /스캔 #/ }).first().click();
+  await expect(page.getByTestId("report-status")).toHaveText("PDF 준비됨", { timeout: 60_000 });
+  await page.screenshot({ path: shot("12-scan-diff-report"), fullPage: true });
+  await page.getByRole("button", { name: "HTML 미리보기" }).click();
+  await expect(page.frameLocator('[data-testid="report-preview"]').getByRole("heading", { name: /스캔 요약 리포트/ })).toBeVisible();
+  await page.screenshot({ path: shot("13-report-preview") });
+  await page.keyboard.press("Escape");
+
+  await page.goto("/targets");
+  await page.getByTestId(`schedule-${LAB_TARGET}`).getByRole("button", { name: /설정|\*/ }).click();
+  await expect(page.getByTestId("schedule-preview")).toBeVisible();
+  await page.screenshot({ path: shot("14-schedule") });
+  await page.keyboard.press("Escape");
+
   await page.goto("/settings");
   await expect(page.getByLabel("naabu 초당 패킷 수")).toBeVisible();
   await page.screenshot({ path: shot("10-settings"), fullPage: true });

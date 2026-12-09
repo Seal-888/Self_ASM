@@ -1,39 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, unwrap } from "../api/client";
-import type { Change, Overview as OverviewData } from "../api/types";
+import type { Overview as OverviewData } from "../api/types";
+import { CHANGE_LABEL, describeChange } from "../lib/changes";
 import { Card, EmptyState, PageHeader, QueryView, RiskBar, SeverityBadge, Stat, Table, td, th } from "../components/ui";
 import { fmtDate, fmtRelative } from "../lib/format";
 import { SEVERITIES, SEVERITY_COLOR, SEVERITY_LABEL } from "../lib/severity";
 import { Link, navigate } from "../router";
-
-const CHANGE_LABEL: Record<string, string> = {
-  new_host: "새 호스트",
-  new_port: "새 포트",
-  closed_port: "닫힌 포트",
-  new_finding: "새 Finding",
-  resolved_finding: "해결된 Finding",
-  version_changed: "버전 변경",
-};
-
-export function describeChange(c: Change): string {
-  const d = c.detail as Record<string, string | number | boolean | undefined>;
-  const where = d.port ? `${d.ip}:${d.port}` : String(d.ip ?? "");
-  switch (c.change_type) {
-    case "new_host":
-      return `${d.ip} 발견`;
-    case "new_port":
-      return `${where} 열림${d.reopened ? " (다시 열림)" : ""}`;
-    case "closed_port":
-      return `${where} 닫힘`;
-    case "new_finding":
-      return `${where} · ${d.title ?? ""}${d.regression ? " (재발)" : ""}`;
-    case "version_changed":
-      return `${where} ${d.before} → ${d.after}`;
-    default:
-      return where;
-  }
-}
 
 function SeverityChart({ data }: { data: OverviewData["findings_by_severity"] }) {
   const rows = SEVERITIES.map((s) => ({ key: s, name: SEVERITY_LABEL[s], count: data[s] ?? 0 }));
@@ -99,7 +72,15 @@ export default function Overview() {
               <Card title="심각도별 Open Finding" className="xl:col-span-3">
                 {d.open_findings === 0 ? <EmptyState title="Open Finding이 없습니다" /> : <SeverityChart data={d.findings_by_severity} />}
               </Card>
-              <Card title="최근 변화" className="xl:col-span-2">
+              <Card
+                title="최근 변화"
+                className="xl:col-span-2"
+                actions={
+                  <Link to="/changes" className="text-xs text-sky-400 hover:underline">
+                    전체 타임라인 →
+                  </Link>
+                }
+              >
                 {d.recent_changes.length === 0 ? (
                   <EmptyState title="기록된 변화가 없습니다" />
                 ) : (
@@ -109,7 +90,7 @@ export default function Overview() {
                         <div className="min-w-0">
                           <p className="text-xs font-medium text-slate-400">
                             {CHANGE_LABEL[c.change_type] ?? c.change_type}
-                            {c.change_type === "new_finding" && (
+                            {(c.change_type === "new_finding" || c.change_type === "resolved_finding") && (
                               <span className="ml-2 align-middle">
                                 <SeverityBadge severity={String((c.detail as { severity?: string }).severity)} />
                               </span>

@@ -10,6 +10,7 @@ export const NAV = [
   { to: "/scans", label: "Scans", icon: "↻" },
   { to: "/assets", label: "Assets", icon: "▤" },
   { to: "/findings", label: "Findings", icon: "⚑" },
+  { to: "/changes", label: "Changes", icon: "Δ" },
   { to: "/settings", label: "Settings", icon: "⚙" },
 ];
 

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, errorMessage, unwrap } from "../api/client";
 import { useScanSettings, useScopeRules } from "../api/hooks";
 import type { Profile, Scan, Target } from "../api/types";
-import { Button, Card, EmptyState, Field, InlineError, Input, PageHeader, Pagination, QueryView, ScanStatusBadge, Select, Table, td, th } from "../components/ui";
-import { fmtRelative } from "../lib/format";
+import { Button, Card, EmptyState, Field, InlineError, Input, Modal, PageHeader, Pagination, QueryView, ScanStatusBadge, Select, Table, cx, td, th } from "../components/ui";
+import { fmtDate, fmtRelative } from "../lib/format";
 import { addressCount, checkTarget } from "../lib/target";
 import { Link, navigate } from "../router";
 
@@ -136,6 +136,150 @@ function ScanLauncher({ target, lastScan }: { target: Target; lastScan?: Scan })
   );
 }
 
+const CRON_PRESETS = [
+  { cron: "0 3 * * *", label: "매일 03:00" },
+  { cron: "0 9 * * 1-5", label: "평일 09:00" },
+  { cron: "0 3 * * 1", label: "매주 월 03:00" },
+  { cron: "0 */6 * * *", label: "6시간마다" },
+  { cron: "0 3 1 * *", label: "매월 1일 03:00" },
+];
+
+function useDebounced<T>(value: T, ms = 400): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+function ScheduleModal({ target, onClose }: { target: Target; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [cron, setCron] = useState(target.schedule_cron ?? "0 3 * * *");
+  const [profile, setProfile] = useState<Profile>((target.schedule_profile as Profile) ?? "standard");
+  const [enabled, setEnabled] = useState(target.schedule_enabled || !target.schedule_cron);
+  const expr = useDebounced(cron.trim());
+  const preview = useQuery({
+    queryKey: ["schedule-preview", expr],
+    queryFn: () => unwrap(api.GET("/api/v1/schedule/preview", { params: { query: { cron: expr, count: 5 } } })),
+    enabled: expr.length > 0,
+    retry: false,
+  });
+  const save = useMutation({
+    mutationFn: () =>
+      unwrap(api.PUT("/api/v1/targets/{target_id}/schedule", { params: { path: { target_id: target.id } }, body: { enabled, cron: cron.trim() || null, profile } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["targets"] });
+      onClose();
+    },
+  });
+  return (
+    <Modal
+      title={`정기 스캔 · ${target.value}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            취소
+          </Button>
+          <Button variant="primary" busy={save.isPending} disabled={enabled && !preview.isSuccess} onClick={() => save.mutate()}>
+            저장
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+          <input type="checkbox" className="accent-sky-500" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          정기 스캔 사용
+        </label>
+        <Field
+          label="cron (분 시 일 월 요일)"
+          htmlFor="schedule-cron"
+          error={preview.isError ? errorMessage(preview.error) : null}
+          hint={preview.data ? `서버 시간대 ${preview.data.timezone} 기준 · 최소 1시간 간격` : "예: 0 3 * * * (매일 03:00). 요일 0=일요일"}
+        >
+          <Input id="schedule-cron" className="font-mono" value={cron} aria-invalid={preview.isError} onChange={(e) => setCron(e.target.value)} />
+        </Field>
+        <div className="flex flex-wrap gap-1.5">
+          {CRON_PRESETS.map((p) => (
+            <button
+              key={p.cron}
+              type="button"
+              onClick={() => setCron(p.cron)}
+              className={cx(
+                "rounded-full border px-2.5 py-1 text-xs",
+                cron.trim() === p.cron ? "border-sky-500 bg-sky-950/50 text-sky-100" : "border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200",
+              )}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <Field label="프로파일" htmlFor="schedule-profile">
+          <Select id="schedule-profile" value={profile} onChange={(e) => setProfile(e.target.value as Profile)}>
+            {PROFILES.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label} — {p.hint}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {preview.data && (
+          <div>
+            <p className="mb-1 text-xs font-medium text-slate-300">다음 실행 (브라우저 시간)</p>
+            <ul className="space-y-0.5 font-mono text-sm text-slate-300" data-testid="schedule-preview">
+              {preview.data.next_runs.map((r) => (
+                <li key={r}>{fmtDate(r)}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <InlineError error={save.error} />
+      </div>
+    </Modal>
+  );
+}
+
+function ScheduleCell({ target, onEdit }: { target: Target; onEdit: () => void }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) =>
+      unwrap(
+        api.PUT("/api/v1/targets/{target_id}/schedule", {
+          params: { path: { target_id: target.id } },
+          body: { enabled, cron: target.schedule_cron, profile: target.schedule_profile as Profile },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["targets"] }),
+  });
+  const on = target.schedule_enabled;
+  return (
+    <div className="space-y-1" data-testid={`schedule-${target.value}`}>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={`${target.value} 정기 스캔`}
+          disabled={toggle.isPending}
+          onClick={() => (target.schedule_cron ? toggle.mutate(!on) : onEdit())}
+          className={cx("relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50", on ? "bg-sky-600" : "bg-slate-700")}
+        >
+          <span className={cx("absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all", on ? "left-[18px]" : "left-0.5")} />
+        </button>
+        <button type="button" className="font-mono text-xs text-slate-300 hover:text-sky-300 hover:underline" onClick={onEdit}>
+          {target.schedule_cron ?? "설정"}
+        </button>
+        {target.schedule_cron && <span className="text-xs text-slate-500">{target.schedule_profile}</span>}
+      </div>
+      {on && target.next_run_at && <p className="text-xs text-slate-500" title={fmtDate(target.next_run_at)}>다음 실행 {fmtRelative(target.next_run_at)}</p>}
+      {target.last_schedule_error && <p className="max-w-xs text-xs text-amber-400">건너뜀: {target.last_schedule_error}</p>}
+      {toggle.error != null && <p className="max-w-xs text-xs text-rose-400">{errorMessage(toggle.error)}</p>}
+    </div>
+  );
+}
+
 function TargetList() {
   const qc = useQueryClient();
   const [offset, setOffset] = useState(0);
@@ -149,6 +293,7 @@ function TargetList() {
   const lastScan = new Map<number, Scan>();
   for (const s of scans.data?.items ?? []) if (!lastScan.has(s.target_id)) lastScan.set(s.target_id, s);
 
+  const [editing, setEditing] = useState<Target | null>(null);
   const del = useMutation({
     mutationFn: (id: number) => unwrap(api.DELETE("/api/v1/targets/{target_id}", { params: { path: { target_id: id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["targets"] }),
@@ -166,6 +311,7 @@ function TargetList() {
                   <th className={th}>대상</th>
                   <th className={th}>라벨 / 태그</th>
                   <th className={th}>최근 스캔</th>
+                  <th className={th}>정기 스캔</th>
                   <th className={th}>스캔</th>
                   <th className={th} />
                 </tr>
@@ -205,6 +351,9 @@ function TargetList() {
                         )}
                       </td>
                       <td className={td}>
+                        <ScheduleCell target={t} onEdit={() => setEditing(t)} />
+                      </td>
+                      <td className={td}>
                         <ScanLauncher target={t} lastScan={ls} />
                       </td>
                       <td className={`${td} text-right`}>
@@ -224,6 +373,7 @@ function TargetList() {
               </tbody>
             </Table>
             <Pagination total={d.total} limit={limit} offset={offset} onChange={setOffset} />
+            {editing && <ScheduleModal key={editing.id} target={editing} onClose={() => setEditing(null)} />}
           </>
         )}
       </QueryView>

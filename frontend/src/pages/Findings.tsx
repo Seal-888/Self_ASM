@@ -5,6 +5,8 @@ import type { Finding, FindingStatus } from "../api/types";
 import {
   Button,
   Card,
+  Chip,
+  DownloadButton,
   EmptyState,
   Field,
   FindingStatusBadge,
@@ -21,6 +23,7 @@ import {
   td,
   th,
 } from "../components/ui";
+import { exportQuery } from "../lib/download";
 import { fmtDate, fmtRelative } from "../lib/format";
 import { SEVERITIES, SEVERITY_COLOR, SEVERITY_LABEL } from "../lib/severity";
 import { Link, useSearchParams } from "../router";
@@ -28,23 +31,6 @@ import { Link, useSearchParams } from "../router";
 const STATUSES: FindingStatus[] = ["open", "fixed", "accepted"];
 const SOURCES = ["rule", "nuclei", "tlsx"];
 type SortKey = "severity" | "last_seen" | "first_seen" | "ip";
-
-function Chip({ active, onClick, children, color }: { active: boolean; onClick: () => void; children: React.ReactNode; color?: string }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cx(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-        active ? "border-slate-400 bg-slate-700 text-slate-50" : "border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200",
-      )}
-    >
-      {color && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
-      {children}
-    </button>
-  );
-}
 
 function Filters() {
   const [params, setParams] = useSearchParams();
@@ -279,7 +265,15 @@ export default function Findings() {
 
   return (
     <>
-      <PageHeader title="Findings" description="규칙 엔진·nuclei·tlsx가 찾은 문제. 행을 눌러 증거를 보고 상태를 바꿉니다." />
+      <PageHeader
+        title="Findings"
+        description="규칙 엔진·nuclei·tlsx가 찾은 문제. 행을 눌러 증거를 보고 상태를 바꿉니다."
+        actions={
+          <DownloadButton url={`/api/v1/export/findings.csv${exportQuery(params)}`} filename="findings.csv">
+            CSV 내보내기{filtered ? " (필터 적용)" : ""}
+          </DownloadButton>
+        }
+      />
       <Card title="필터" className="mb-6">
         <Filters />
       </Card>
