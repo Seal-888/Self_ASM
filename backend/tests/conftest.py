@@ -102,3 +102,35 @@ def api(db, fake_redis, enqueued, client, auth_headers):
     """인증 헤더가 붙은 TestClient."""
     client.headers.update(auth_headers)
     return client
+
+
+# ── 랩(172.30.0.0/24) fixture 출력으로 돌리는 스캔 ──
+@pytest.fixture
+def lab(db, monkeypatch):
+    from app.core.config import get_settings
+    from app.models import ScopeRuleModel, Target
+    from tests.fake_tools import FX
+
+    monkeypatch.setenv("SCAN_ALLOW_PRIVATE", "true")
+    monkeypatch.setenv("NMAP_SERVICES_PATH", str(FX / "nmap-services.sample"))
+    get_settings.cache_clear()
+    db.add(ScopeRuleModel(cidr="172.30.0.0/24", type="allow"))
+    target = Target(value="172.30.0.8/29", tags=[])
+    db.add(target)
+    db.commit()
+    return target
+
+
+@pytest.fixture
+def lab_api(api, monkeypatch):
+    from app.core.config import get_settings
+    from app.worker import pipeline
+    from tests.fake_tools import FX, FakeRunner
+
+    monkeypatch.setenv("SCAN_ALLOW_PRIVATE", "true")
+    monkeypatch.setenv("NMAP_SERVICES_PATH", str(FX / "nmap-services.sample"))
+    get_settings.cache_clear()
+    monkeypatch.setattr(pipeline, "TOOL_RUNNER", FakeRunner())
+    assert api.post("/api/v1/scope", json={"cidr": "172.30.0.0/24", "type": "allow"}).status_code == 201
+    target = api.post("/api/v1/targets", json={"value": "172.30.0.8/29", "label": "lab"}).json()
+    return api, target

@@ -2,27 +2,14 @@
 
 from datetime import UTC, datetime
 
-import pytest
 from sqlalchemy import func, select
 
 from app.core.config import get_settings
-from app.models import AuditLog, Certificate, Finding, Host, ScanJob, ScanSnapshot, ScopeRuleModel, Service, Target, WebEndpoint
+from app.models import AuditLog, Certificate, Finding, Host, ScanJob, ScanSnapshot, ScopeRuleModel, Service, WebEndpoint
 from app.worker.pipeline import run_pipeline
 from tests.fake_tools import FX, FakeRunner
 
 SCAN_TIME = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)
-
-
-@pytest.fixture
-def lab(db, monkeypatch):
-    monkeypatch.setenv("SCAN_ALLOW_PRIVATE", "true")
-    monkeypatch.setenv("NMAP_SERVICES_PATH", str(FX / "nmap-services.sample"))
-    get_settings.cache_clear()
-    db.add(ScopeRuleModel(cidr="172.30.0.0/24", type="allow"))
-    target = Target(value="172.30.0.8/29", tags=[])
-    db.add(target)
-    db.commit()
-    return target
 
 
 def new_job(db, target, profile="quick") -> ScanJob:

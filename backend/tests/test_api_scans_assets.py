@@ -4,22 +4,8 @@ import pytest
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
-from app.core.config import get_settings
 from app.models import AuditLog
-from app.worker import pipeline
 from tests.conftest import TEST_TOKEN
-from tests.fake_tools import FX, FakeRunner
-
-
-@pytest.fixture
-def lab_api(api, monkeypatch):
-    monkeypatch.setenv("SCAN_ALLOW_PRIVATE", "true")
-    monkeypatch.setenv("NMAP_SERVICES_PATH", str(FX / "nmap-services.sample"))
-    get_settings.cache_clear()
-    monkeypatch.setattr(pipeline, "TOOL_RUNNER", FakeRunner())
-    assert api.post("/api/v1/scope", json={"cidr": "172.30.0.0/24", "type": "allow"}).status_code == 201
-    target = api.post("/api/v1/targets", json={"value": "172.30.0.8/29", "label": "lab"}).json()
-    return api, target
 
 
 def start_scan(api, target_id, profile="quick"):

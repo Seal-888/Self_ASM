@@ -7,11 +7,11 @@ from collections import Counter
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, literal_column, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Certificate, Finding, Host, ScanSnapshot, Service, WebEndpoint
+from app.models import Certificate, Change, Finding, Host, ScanSnapshot, Service, WebEndpoint
 from app.models._types import SEVERITY_RANK
 from app.scanners.base import IPAddress, ScanContext, StageResult
 
@@ -30,6 +30,15 @@ class Persister:
         self.now = now
         self._host_ids: dict[IPAddress, int] = {}
         self._service_ids: dict[tuple[IPAddress, int, str], int] = {}
+        # 이번 스캔 전에 알려져 있던 서비스 상태: host_id -> {(port, proto): (state, product, version)}
+        self._known_services: dict[int, dict[tuple[int, str], tuple[str, str | None, str | None]]] = {}
+        self._seen_versions: set[tuple[IPAddress, int, str]] = set()
+        self.changes = 0
+
+    def _change(self, change_type: str, ref_table: str, ref_id: int, **detail: Any) -> None:
+        self.db.add(Change(scan_job_id=self.job_id, change_type=change_type, ref_table=ref_table, ref_id=ref_id,
+                           detail={k: v for k, v in detail.items() if v is not None}))  # fmt: skip
+        self.changes += 1
 
     # ── 기본 upsert ──
     def host_id(self, ip: IPAddress) -> int:
@@ -38,9 +47,18 @@ class Persister:
                 insert(Host)
                 .values(ip=str(ip), first_seen=self.now, last_seen=self.now, last_scan_job_id=self.job_id)
                 .on_conflict_do_update(index_elements=[Host.ip], set_={"last_seen": self.now, "last_scan_job_id": self.job_id})
-                .returning(Host.id)
+                .returning(Host.id, literal_column("(xmax = 0)"))  # xmax=0 → 새로 INSERT된 행
             )
-            self._host_ids[ip] = self.db.execute(stmt).scalar_one()
+            hid, inserted = self.db.execute(stmt).one()
+            self._host_ids[ip] = hid
+            self._known_services[hid] = {
+                (port, proto): (state, product, version)
+                for port, proto, state, product, version in self.db.execute(
+                    select(Service.port, Service.protocol, Service.state, Service.product, Service.version).where(Service.host_id == hid)
+                )
+            }
+            if inserted:
+                self._change("new_host", "hosts", hid, ip=str(ip))
         return self._host_ids[ip]
 
     def service_id(self, ip: IPAddress, port: int, protocol: str = "tcp", **fields: Any) -> int:
@@ -58,8 +76,20 @@ class Persister:
             .on_conflict_do_update(constraint="uq_services_host_port_proto", set_=update_set)
             .returning(Service.id)
         )
-        self._service_ids[key] = self.db.execute(stmt).scalar_one()
-        return self._service_ids[key]
+        first_touch = key not in self._service_ids
+        hid = values["host_id"]
+        sid = self.db.execute(stmt).scalar_one()
+        self._service_ids[key] = sid
+        prev = self._known_services[hid].get((port, protocol))
+        if first_touch and (prev is None or prev[0] != "open"):
+            self._change("new_port", "services", sid, ip=str(ip), port=port, protocol=protocol, reopened=prev is not None or None)
+        product, version = fields.get("product"), fields.get("version")
+        if prev and key not in self._seen_versions and (product or version):
+            self._seen_versions.add(key)
+            if prev[2] and version and (prev[1], prev[2]) != (product or prev[1], version):
+                self._change("version_changed", "services", sid, ip=str(ip), port=port,
+                             before=" ".join(filter(None, prev[1:])), after=" ".join(filter(None, (product, version))))  # fmt: skip
+        return sid
 
     # ── 단계별 저장 ──
     def save_stage(self, result: StageResult) -> None:
@@ -96,15 +126,19 @@ class Persister:
         sid = self.service_id(f.ip, f.port) if f.port else None
         fields = {"severity": f.severity, "title": f.title, "evidence": f.evidence, "service_id": sid,
                   "last_seen": self.now, "last_scan_job_id": self.job_id}  # fmt: skip
+        fp = finding_fingerprint(f.ip, f.port, f.source, f.rule_id, f.dedupe_key)
+        prev_status = self.db.scalar(select(Finding.status).where(Finding.fingerprint == fp))
         stmt = insert(Finding).values(
             host_id=host_id, port=f.port, source=f.source, rule_id=f.rule_id, status="open",
-            fingerprint=finding_fingerprint(f.ip, f.port, f.source, f.rule_id, f.dedupe_key),
-            first_seen=self.now, **fields,
+            fingerprint=fp, first_seen=self.now, **fields,
         )  # fmt: skip
         # 'fixed'로 처리했는데 다시 발견되면 재오픈(회귀). 'accepted'는 사용자의 위험 수용이므로 유지.
         reopen = case((Finding.status == "fixed", "open"), else_=Finding.status)
-        self.db.execute(stmt.on_conflict_do_update(index_elements=[Finding.fingerprint],
-                                                   set_={**fields, "status": reopen}))  # fmt: skip
+        fid = self.db.execute(stmt.on_conflict_do_update(index_elements=[Finding.fingerprint],
+                                                         set_={**fields, "status": reopen}).returning(Finding.id)).scalar_one()  # fmt: skip
+        if prev_status is None or prev_status == "fixed":
+            self._change("new_finding", "findings", fid, ip=str(f.ip), port=f.port, title=f.title, severity=f.severity,
+                         regression=prev_status == "fixed" or None)  # fmt: skip
 
     # ── 마무리 ──
     def close_missing_services(self, ctx: ScanContext) -> int:
@@ -118,7 +152,11 @@ class Persister:
         )
         if ctx.ports is not None:
             q = q.where(Service.port.in_(ctx.ports))
-        closed = [sid for sid, ip, port in self.db.execute(q) if (_ip(ip), port) not in found]
+        closed = []
+        for sid, ip, port in self.db.execute(q).all():
+            if (_ip(ip), port) not in found:
+                closed.append(sid)
+                self._change("closed_port", "services", sid, ip=str(ip), port=port)
         if closed:
             self.db.execute(update(Service).where(Service.id.in_(closed)).values(state="closed"))
         return len(closed)

@@ -23,6 +23,7 @@ from app.scanners.nuclei import NucleiScanner
 from app.scanners.ports import ports_for_profile
 from app.scanners.tlsx import TlsxScanner
 from app.services.audit import SYSTEM_WORKER, audit
+from app.services.scan_settings import apply_rates
 from app.worker.persist import Persister
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ def run_pipeline(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> PipelineOutcome:
     listener = listener or StageListener()
+    settings = apply_rates(db, settings)  # 대시보드에서 저장한 스캔 속도 반영 (상한 적용)
     should_cancel = should_cancel or (lambda: False)
     rules = rules or load_rules()
 
