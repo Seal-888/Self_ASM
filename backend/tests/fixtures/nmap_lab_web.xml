@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 01:45:16 2026 as: nmap -sT -sV -Pn -n -p 80,443 -oX - 172.30.0.10 -->
+<nmaprun scanner="nmap" args="nmap -sT -sV -Pn -n -p 80,443 -oX - 172.30.0.10" start="1796780716" startstr="Wed Dec  9 01:45:16 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="2" services="80,443"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796780716" endtime="1796780728"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.30.0.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="nginx" version="1.27.5" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.27.5</cpe></service></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="nginx" version="1.27.5" tunnel="ssl" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.27.5</cpe></service></port>
+</ports>
+<times srtt="166" rttvar="3787" to="100000"/>
+</host>
+<runstats><finished time="1796780728" timestr="Wed Dec  9 01:45:28 2026" summary="Nmap done at Wed Dec  9 01:45:28 2026; 1 IP address (1 host up) scanned in 12.16 seconds" elapsed="12.16" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

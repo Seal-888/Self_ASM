@@ -15,9 +15,14 @@ from __future__ import annotations
 
 import ipaddress
 import subprocess
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from datetime import UTC, datetime
+from typing import Any, ClassVar, Protocol
+
+from app.core.config import Settings
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -37,6 +42,7 @@ class ServiceInfo:
     service: str | None = None
     product: str | None = None
     version: str | None = None
+    tunnel: str | None = None  # "ssl" 이면 TLS 위에서 동작
 
 
 @dataclass
@@ -44,6 +50,7 @@ class WebEndpointInfo:
     ip: IPAddress
     port: int
     url: str
+    scheme: str | None = None
     status_code: int | None = None
     title: str | None = None
     server: str | None = None
@@ -54,11 +61,12 @@ class WebEndpointInfo:
 class CertificateInfo:
     ip: IPAddress
     port: int
+    fingerprint_sha256: str
     subject: str | None = None
     sans: list[str] = field(default_factory=list)
     issuer: str | None = None
-    not_before: str | None = None
-    not_after: str | None = None
+    not_before: datetime | None = None
+    not_after: datetime | None = None
     tls_versions: list[str] = field(default_factory=list)
     ciphers: list[str] = field(default_factory=list)
     self_signed: bool = False
@@ -74,6 +82,7 @@ class FindingInfo:
     title: str
     severity: str  # critical | high | medium | low | info
     evidence: dict[str, Any] = field(default_factory=dict)
+    dedupe_key: str = ""  # 같은 규칙이라도 위치(URL 등)가 다르면 별도 finding
 
 
 @dataclass
@@ -92,6 +101,9 @@ class ScanContext:
     scan_job_id: int
     profile: str  # quick | standard | deep
     targets: list[IPAddress]
+    ports: list[int] | None  # 스캔할 TCP 포트. None이면 전체(1-65535)
+    # 스캔 기준 시각. 만료 판정 등 '지금'이 필요한 모든 단계가 이 값을 쓴다 (단계 간 일관성, 테스트 결정성)
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     results: dict[str, StageResult] = field(default_factory=dict)
 
     def all(self, attr: str) -> list[Any]:
@@ -102,9 +114,20 @@ class ScanContext:
         return out
 
 
+CancelCheck = Callable[[], bool]
+
+
+class ToolRunner(Protocol):
+    def __call__(self, args: list[str], *, timeout_s: int, stdin: str | None = None, should_cancel: CancelCheck | None = None) -> str: ...
+
+
 class Scanner(ABC):
     name: ClassVar[str]
-    default_timeout_s: ClassVar[int] = 3600
+
+    def __init__(self, settings: Settings, runner: ToolRunner | None = None, should_cancel: CancelCheck | None = None):
+        self.settings = settings
+        self.runner: ToolRunner = runner or run_tool
+        self.should_cancel = should_cancel
 
     @abstractmethod
     def applies_to(self, ctx: ScanContext) -> bool:
@@ -112,31 +135,62 @@ class Scanner(ABC):
 
     @abstractmethod
     def run(self, ctx: ScanContext) -> StageResult:
-        """도구를 실행하고 정규화된 결과를 돌려준다. 예외 대신 errors에 기록하는 것을 권장."""
+        """도구를 실행하고 정규화된 결과를 돌려준다. 도구 실패는 ToolError로 올린다."""
+
+    def exec(self, args: list[str], *, timeout_s: int, stdin: str | None = None) -> str:
+        return self.runner(args, timeout_s=timeout_s, stdin=stdin, should_cancel=self.should_cancel)
 
 
 class ToolError(RuntimeError):
     pass
 
 
-def run_tool(args: list[str], *, timeout_s: int, stdin: str | None = None) -> str:
-    """외부 도구를 안전하게 실행한다. 항상 리스트 인자, shell=False."""
+class ToolCancelled(ToolError):
+    pass
+
+
+def run_tool(args: list[str], *, timeout_s: int, stdin: str | None = None, should_cancel: CancelCheck | None = None) -> str:
+    """외부 도구를 안전하게 실행한다. 항상 리스트 인자, shell=False.
+
+    1초마다 취소 여부를 확인하고, 취소되거나 시간이 넘으면 프로세스를 종료한다.
+    """
     if not args or not all(isinstance(a, str) for a in args):
         raise ToolError("tool arguments must be a non-empty list of str")
     try:
-        proc = subprocess.run(  # noqa: S603 - 리스트 인자, shell=False
+        proc = subprocess.Popen(  # noqa: S603 - 리스트 인자, shell=False
             args,
-            input=stdin,
-            capture_output=True,
+            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_s,
-            check=False,
             shell=False,
         )
-    except subprocess.TimeoutExpired as e:
-        raise ToolError(f"{args[0]} timed out after {timeout_s}s") from e
     except FileNotFoundError as e:
         raise ToolError(f"{args[0]} is not installed") from e
+
+    deadline = time.monotonic() + timeout_s
+    pending_input = stdin
+    while True:
+        try:
+            out, err = proc.communicate(input=pending_input, timeout=1)
+            break
+        except subprocess.TimeoutExpired:
+            pending_input = None  # 입력은 첫 호출에서 이미 전달됨
+            if should_cancel is not None and should_cancel():
+                _kill(proc)
+                raise ToolCancelled(f"{args[0]} cancelled") from None
+            if time.monotonic() > deadline:
+                _kill(proc)
+                raise ToolError(f"{args[0]} timed out after {timeout_s}s") from None
+
     if proc.returncode != 0:
-        raise ToolError(f"{args[0]} exited with {proc.returncode}: {proc.stderr[-500:]}")
-    return proc.stdout
+        raise ToolError(f"{args[0]} exited with {proc.returncode}: {err[-500:]}")
+    return out
+
+
+def _kill(proc: subprocess.Popen[str]) -> None:
+    proc.kill()
+    try:
+        proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass

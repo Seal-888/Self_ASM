@@ -1,0 +1,4 @@
+{"template-id":"grafana-detect","info":{"name":"Grafana Login Panel - Detect","severity":"info","tags":["panel","grafana","detect"]},"type":"http","host":"203.0.113.20","matched-at":"https://203.0.113.20:3000/login","ip":"203.0.113.20","port":"3000","timestamp":"2026-12-09T00:00:00Z"}
+{"template-id":"nginx-version","info":{"name":"Nginx version detect","severity":"info","tags":["tech","nginx"]},"type":"http","host":"203.0.113.20","matched-at":"https://203.0.113.20:3000/","ip":"203.0.113.20","port":"3000"}
+not json at all
+{"template-id":"CVE-2099-0001","info":{"name":"Example RCE","severity":"critical","tags":["cve","rce"]},"type":"http","host":"203.0.113.20","matched-at":"https://203.0.113.20:3000/api","port":"3000"}

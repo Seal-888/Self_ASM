@@ -1,0 +1,71 @@
+# 자체 규칙. 엔진은 app/rules/engine.py. 규칙 유형(type):
+#   open_port          ports 또는 services(nmap 서비스명) 노출
+#   nuclei_tag         nuclei 결과에 tags 중 하나가 있으면 (심각도 상향용)
+#   tls_version        versions 중 하나라도 지원
+#   cert_expired       인증서 만료
+#   cert_expiring      days 일 이내 만료 (만료되지 않은 것)
+#   cert_self_signed   자체서명 인증서
+#   http_without_https 호스트에 HTTP 엔드포인트만 있고 HTTPS가 없음
+rules:
+  - id: exposed-database
+    title: "데이터베이스/캐시 서비스가 인터넷에 노출됨"
+    severity: critical
+    type: open_port
+    ports: [3306, 5432, 1433, 1521, 6379, 11211, 27017, 9200]
+    services: [mysql, postgresql, ms-sql-s, oracle-tns, redis, memcache, mongodb, mongod]
+    remediation: "Security Group에서 0.0.0.0/0 인바운드를 제거하고 VPC 내부(또는 VPN/Bastion)에서만 접근하도록 제한하세요."
+
+  - id: exposed-container-orchestration
+    title: "컨테이너/오케스트레이션 API가 인터넷에 노출됨"
+    severity: critical
+    type: open_port
+    ports: [2375, 2376, 10250, 6443]
+    services: [docker]
+    remediation: "Docker API/Kubelet/Kubernetes API는 공인 IP에 노출하지 마세요. EKS는 엔드포인트 퍼블릭 접근 CIDR을 제한하세요."
+
+  - id: exposed-remote-admin
+    title: "원격 관리 서비스(SSH/RDP/VNC)가 인터넷에 노출됨"
+    severity: high
+    type: open_port
+    ports: [22, 3389, 5900]
+    services: [ssh, ms-wbt-server, vnc]
+    remediation: "SSM Session Manager나 VPN을 쓰고, 불가피하면 Security Group에서 접속 IP를 제한하세요."
+
+  - id: admin-panel-exposed
+    title: "관리자 패널이 인터넷에 노출됨"
+    severity: high
+    type: nuclei_tag
+    tags: [panel]
+    remediation: "관리 콘솔은 사내망/VPN에서만 접근하도록 제한하거나 ALB 인증(OIDC/Cognito)을 앞에 두세요."
+
+  - id: weak-tls-version
+    title: "취약한 TLS 버전(TLS 1.0/1.1) 허용"
+    severity: medium
+    type: tls_version
+    versions: [tls10, tls11, ssl30]
+    remediation: "ELB/CloudFront 보안 정책을 TLS 1.2 이상(예: ELBSecurityPolicy-TLS13-1-2-2021-06)으로 바꾸세요."
+
+  - id: certificate-expired
+    title: "만료된 TLS 인증서"
+    severity: medium
+    type: cert_expired
+    remediation: "ACM 관리형 인증서로 바꿔 자동 갱신되게 하세요."
+
+  - id: certificate-expiring-soon
+    title: "30일 이내 만료 예정인 TLS 인증서"
+    severity: low
+    type: cert_expiring
+    days: 30
+    remediation: "인증서를 갱신하세요. ACM 관리형 인증서는 자동 갱신됩니다."
+
+  - id: certificate-self-signed
+    title: "자체서명 TLS 인증서"
+    severity: low
+    type: cert_self_signed
+    remediation: "공인 CA(ACM 등)에서 발급한 인증서를 사용하세요."
+
+  - id: http-only
+    title: "HTTPS 없이 HTTP만 제공"
+    severity: low
+    type: http_without_https
+    remediation: "HTTPS를 제공하고 HTTP는 HTTPS로 리다이렉트하세요."

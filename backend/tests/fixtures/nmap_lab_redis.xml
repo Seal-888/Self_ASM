@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 01:45:28 2026 as: nmap -sT -sV -Pn -n -p 6379 -oX - 172.30.0.12 -->
+<nmaprun scanner="nmap" args="nmap -sT -sV -Pn -n -p 6379 -oX - 172.30.0.12" start="1796780728" startstr="Wed Dec  9 01:45:28 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="6379"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796780728" endtime="1796780734"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="172.30.0.12" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><port protocol="tcp" portid="6379"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="redis" product="Redis key-value store" version="7.4.12" method="probed" conf="10"><cpe>cpe:/a:redislabs:redis:7.4.12</cpe></service></port>
+</ports>
+<times srtt="146" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1796780734" timestr="Wed Dec  9 01:45:34 2026" summary="Nmap done at Wed Dec  9 01:45:34 2026; 1 IP address (1 host up) scanned in 6.13 seconds" elapsed="6.13" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>
